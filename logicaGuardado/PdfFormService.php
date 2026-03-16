@@ -9,6 +9,7 @@ use RuntimeException;
 class PdfFormService
 {
     private array $coords;
+    private array $capCoords;
     private float $offsetX = 0.0;
     private float $offsetY = 0.0;
     private float $markOffsetX = 0.0;
@@ -17,6 +18,7 @@ class PdfFormService
     public function __construct()
     {
         $this->coords = require __DIR__ . '/pdf_coordinates.php';
+        $this->capCoords = require __DIR__ . '/pdf_capacitacion_coordinates.php';
         if (isset($this->coords['offset']['x'])) {
             $this->offsetX = (float)$this->coords['offset']['x'];
         }
@@ -100,6 +102,22 @@ class PdfFormService
 
         $editor->output($output);
         return $output;
+    }
+
+    public function generateCapacitacionActas(array $post, string $codigoEda): array
+    {
+        $result = [];
+        $gca = $this->generateCapacitacionFromKey('gca', $post, $codigoEda);
+        if ($gca !== '') {
+            $result['gca'] = $gca;
+        }
+
+        $pst = $this->generateCapacitacionFromKey('pst', $post, $codigoEda);
+        if ($pst !== '') {
+            $result['pst'] = $pst;
+        }
+
+        return $result;
     }
 
     public function generateDevolucion(array $post, ?string $actaPath = null): string
@@ -325,6 +343,33 @@ class PdfFormService
         return $dir . '/' . $filename;
     }
 
+    private function buildOutputPathByCodeAndSuffix(string $codigoEda, string $suffix): string
+    {
+        $dir = dirname(__DIR__) . '/format/output';
+        if (!is_dir($dir) && !mkdir($dir, 0777, true) && !is_dir($dir)) {
+            throw new RuntimeException('No fue posible crear la carpeta de salida.');
+        }
+
+        $slug = preg_replace('/[^A-Za-z0-9_-]+/', '-', trim($codigoEda));
+        $slug = trim((string)$slug, '-_');
+        if ($slug === '') {
+            $slug = 'sin-codigo';
+        }
+
+        $suffixSlug = preg_replace('/[^A-Za-z0-9_-]+/', '-', trim($suffix));
+        $suffixSlug = trim((string)$suffixSlug, '-_');
+        if ($suffixSlug === '') {
+            $suffixSlug = 'capacitacion';
+        }
+
+        $candidate = $dir . '/' . $slug . '_' . $suffixSlug . '.pdf';
+        if (!file_exists($candidate)) {
+            return $candidate;
+        }
+
+        return $dir . '/' . $slug . '_' . $suffixSlug . '_' . date('Ymd_His') . '.pdf';
+    }
+
     public function buildPrestamoPathByCode(string $codigoEda): string
     {
         $dir = dirname(__DIR__) . '/format/output';
@@ -455,5 +500,69 @@ class PdfFormService
     private function shiftPoint(float $x, float $y): array
     {
         return [$x + $this->offsetX, $y + $this->offsetY];
+    }
+
+    private function generateCapacitacionFromKey(string $key, array $post, string $codigoEda): string
+    {
+        $cfg = $this->capCoords[$key] ?? null;
+        if (!is_array($cfg)) {
+            return '';
+        }
+
+        $template = (string)($cfg['template'] ?? '');
+        if ($template === '' || !file_exists($template)) {
+            return '';
+        }
+
+        $page = (int)($this->capCoords['page'] ?? 1);
+        $prestamo = (array)($post['prestamo'] ?? []);
+        $firmas = (array)($post['firmas'] ?? []);
+
+        $cedula = trim((string)($prestamo['cedula'] ?? ''));
+        $fecha = trim((string)($prestamo['fecha'] ?? ''));
+        if ($fecha === '') {
+            $fecha = date('Y-m-d');
+        }
+
+        $output = $this->buildOutputPathByCodeAndSuffix($codigoEda, 'capacitacion_' . $key);
+
+        $editor = new PdfTemplateEditor();
+        $editor->importTemplate($template, $page);
+
+        $fieldMap = [
+            'cedula' => $cedula,
+            'fecha' => $fecha,
+        ];
+        foreach ((array)($cfg['fields'] ?? []) as $name => $xy) {
+            if (!is_array($xy) || !isset($xy['x'], $xy['y'])) {
+                continue;
+            }
+            $value = (string)($fieldMap[$name] ?? '');
+            if ($value === '') {
+                continue;
+            }
+            [$x, $y] = $this->shiftPoint((float)$xy['x'], (float)$xy['y']);
+            $max = isset($xy['max']) ? (int)$xy['max'] : 42;
+            $editor->writeText($x, $y, $this->fitText($value, $max));
+        }
+
+        $firmaMap = [
+            'firma_agente' => (string)($firmas['firma_recibe'] ?? ''),
+            'firma_formador' => (string)($firmas['firma_entrega'] ?? ''),
+        ];
+        foreach ((array)($cfg['firmas'] ?? []) as $name => $box) {
+            if (!is_array($box) || !isset($box['x'], $box['y'], $box['w'], $box['h'])) {
+                continue;
+            }
+            $firma = (string)($firmaMap[$name] ?? '');
+            if ($firma === '') {
+                continue;
+            }
+            [$x, $y] = $this->shiftPoint((float)$box['x'], (float)$box['y']);
+            $editor->placeImageFromDataUrl($firma, $x, $y, (float)$box['w'], (float)$box['h']);
+        }
+
+        $editor->output($output);
+        return $output;
     }
 }

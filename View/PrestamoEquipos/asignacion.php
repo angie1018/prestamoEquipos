@@ -56,6 +56,7 @@ $signaturesLocked = isset($_GET['ok']) && ((string)$_GET['ok'] === '1');
 
 <section class="card">
     <h2>1. Prestamo de Elementos</h2>
+
     <?php if (isset($_GET['ok']) && ($_GET['ok'] === '1') && !empty($_GET['file'])): ?>
         <p class="flash-success">
             PDF generado correctamente:
@@ -77,7 +78,7 @@ $signaturesLocked = isset($_GET['ok']) && ((string)$_GET['ok'] === '1');
         <input type="hidden" name="open_in_blank" value="1">
         <input type="hidden" id="prestamo_fecha" name="prestamo[fecha]" value="<?= htmlspecialchars($prestamoElementos['fecha'], ENT_QUOTES, 'UTF-8') ?>">
         <input type="hidden" id="prestamo_hora" name="prestamo[hora]" value="<?= htmlspecialchars($prestamoElementos['hora'], ENT_QUOTES, 'UTF-8') ?>">
-
+        <hr>
         <h3>Datos Generales</h3>
         <div class="form-grid cols-3">
             <label>Placa
@@ -235,6 +236,16 @@ $signaturesLocked = isset($_GET['ok']) && ((string)$_GET['ok'] === '1');
             </div>
         </div>
 
+        <div class="capacitacion-toggle-wrap">
+            <input type="hidden" name="capacitacion[habilitada]" value="0">
+            <label class="capacitacion-switch" for="capacitacion_habilitada">
+                <input type="checkbox" id="capacitacion_habilitada" name="capacitacion[habilitada]" value="1">
+                <span class="capacitacion-switch-track" aria-hidden="true"><span class="capacitacion-switch-thumb"></span></span>
+                <span class="capacitacion-switch-label">Generar tambien actas de capacitacion (GCA y PST)</span>
+            </label>
+            <p class="capacitacion-help">Si activas esta opcion, se diligencian las dos actas de capacitacion usando cedula y firmas del formulario actual.</p>
+        </div>
+
         <button type="submit">Guardar prestamo</button>
     </form>
 
@@ -344,6 +355,7 @@ $signaturesLocked = isset($_GET['ok']) && ((string)$_GET['ok'] === '1');
     let activeInventoryListType = null;
     let activeLookupActionType = null;
     let activeLookupActionButton = null;
+
     const signatureState = {};
     Object.keys(signatureTargets).forEach(function (signatureId) {
         signatureState[signatureId] = signaturesLocked;
@@ -776,7 +788,11 @@ $signaturesLocked = isset($_GET['ok']) && ((string)$_GET['ok'] === '1');
             throw new Error(message);
         }
 
-        return Array.isArray(payload.items) ? payload.items : [];
+        return {
+            items: Array.isArray(payload.items) ? payload.items : [],
+            pendingCount: Number(payload.pending_inventory_sync_count || 0),
+            pendingMessage: payload.pending_message ? String(payload.pending_message) : ''
+        };
     }
 
     async function selectDisponible(item, type) {
@@ -797,7 +813,7 @@ $signaturesLocked = isset($_GET['ok']) && ((string)$_GET['ok'] === '1');
         await maybeAutofillImpresoraFromInventario();
     }
 
-    function renderDisponibles(items, type, selectedSource) {
+    function renderDisponibles(items, type, selectedSource, meta) {
         if (!inventoryListBody || !inventoryListTitle) return;
 
         clearInventoryListTable();
@@ -812,12 +828,24 @@ $signaturesLocked = isset($_GET['ok']) && ((string)$_GET['ok'] === '1');
             createHeadRow(['Codigo impresora', 'Modelo', 'Serial', 'Accion']);
         }
 
+        const pendingCount = meta && Number(meta.pendingCount || 0) > 0 ? Number(meta.pendingCount || 0) : 0;
+        const pendingMessage = meta && meta.pendingMessage ? String(meta.pendingMessage) : 'Pendiente cambios en el inventario';
+
         if (!Array.isArray(items) || items.length === 0) {
+            if (pendingCount > 0) {
+                const suffix = pendingCount === 1 ? ' (1 equipo ya asignado en este proyecto).' : ' (' + pendingCount + ' equipos ya asignados en este proyecto).';
+                setInventoryListStatus(pendingMessage + suffix, 'info');
+                return;
+            }
             setInventoryListStatus('No hay dispositivos disponibles para mostrar.', 'info');
             return;
         }
 
-        setInventoryListStatus('Selecciona un dispositivo para autollenar.', 'success');
+        if (pendingCount > 0) {
+            setInventoryListStatus('Selecciona un dispositivo para autollenar. ' + pendingMessage + '.', 'success');
+        } else {
+            setInventoryListStatus('Selecciona un dispositivo para autollenar.', 'success');
+        }
 
         items.forEach(function (item) {
             const row = document.createElement('tr');
@@ -855,8 +883,8 @@ $signaturesLocked = isset($_GET['ok']) && ((string)$_GET['ok'] === '1');
         setInventorySourceFilterLoading(true);
         try {
             const source = inventorySourceFilter ? String(inventorySourceFilter.value || '') : '';
-            const items = await fetchDisponibles(activeInventoryListType, source);
-            renderDisponibles(items, activeInventoryListType, source);
+            const payload = await fetchDisponibles(activeInventoryListType, source);
+            renderDisponibles(payload.items, activeInventoryListType, source, payload);
         } catch (error) {
             clearInventoryListTable();
             const message = error instanceof Error ? error.message : 'No fue posible cargar los disponibles.';
@@ -948,6 +976,10 @@ $signaturesLocked = isset($_GET['ok']) && ((string)$_GET['ok'] === '1');
 
             if (payload.data.disponible !== true) {
                 setLookupImpresoraInputState('error');
+                if (payload.data.pendiente_cambios_inventario === true || payload.pending_inventory_sync === true) {
+                    setLookupImpresoraMessage('Pendiente cambios en el inventario', 'error');
+                    return;
+                }
                 const estado = payload.data.estado_impresora ? String(payload.data.estado_impresora) : 'Sin estado';
                 setLookupImpresoraMessage('No disponible (' + estado + ')', 'error');
                 return;
@@ -1057,6 +1089,10 @@ $signaturesLocked = isset($_GET['ok']) && ((string)$_GET['ok'] === '1');
 
             if (payload.data.disponible !== true) {
                 setLookupInputState('error');
+                if (payload.data.pendiente_cambios_inventario === true || payload.pending_inventory_sync === true) {
+                    setLookupMessage('Pendiente cambios en el inventario', 'error');
+                    return;
+                }
                 const estado = payload.data.estado_eda ? String(payload.data.estado_eda) : 'Sin estado';
                 setLookupMessage('No disponible (' + estado + ')', 'error');
                 return;

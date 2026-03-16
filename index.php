@@ -1,5 +1,6 @@
 ﻿<?php
 require_once __DIR__ . '/logicaGuardado/pdf_bootstrap.php';
+require_once __DIR__ . '/logicaGuardado/ActaRegistry.php';
 require_once __DIR__ . '/logicaGuardado/InventarioLookupService.php';
 
 use PrestamoEquipos\ActaRegistry;
@@ -8,11 +9,114 @@ use PrestamoEquipos\PdfFormService;
 use function PrestamoEquipos\loadPdfLibraries;
 
 $allowedViews = [
-    'asignacion' => __DIR__ . '/View/PrestamoEquipos/asignacion.php',
-    'devolucion' => __DIR__ . '/View/DevolucionEquipos/devolucion.php',
-    'novedades' => __DIR__ . '/View/NovedadesEquipos/novedades.php',
-    'pdfs' => __DIR__ . '/View/Reportes/pdfs.php',
+    'asignacion'  => __DIR__ . '/View/PrestamoEquipos/asignacion.php',
+    'devolucion'  => __DIR__ . '/View/DevolucionEquipos/devolucion.php',
+    'novedades'   => __DIR__ . '/View/NovedadesEquipos/novedades.php',
+    'pdfs'        => __DIR__ . '/View/Reportes/pdfs.php',
+    'pendientes'  => __DIR__ . '/View/PendientesInventario/pendientes.php',
 ];
+
+function normalizeDeviceCode(string $value): string
+{
+    $upper = function_exists('mb_strtoupper') ? mb_strtoupper(trim($value)) : strtoupper(trim($value));
+    return str_replace(' ', '', $upper);
+}
+
+function isEstadoProduccion(string $estado): bool
+{
+    $normalized = function_exists('mb_strtolower') ? mb_strtolower(trim($estado)) : strtolower(trim($estado));
+    $normalized = str_replace('ó', 'o', $normalized);
+    return str_contains($normalized, 'produccion');
+}
+
+function buildPendingAssignmentIndex(ActaRegistry $registry): array
+{
+    $items = $registry->search('');
+    $edaCodes = [];
+    $printerCodes = [];
+
+    foreach ($items as $item) {
+        if (!is_array($item)) {
+            continue;
+        }
+
+        $estado = trim((string)($item['estado'] ?? ''));
+        $pdf = trim((string)($item['pdf'] ?? ''));
+        if ($estado !== 'prestado' || $pdf === '') {
+            continue;
+        }
+
+        $edaCode = normalizeDeviceCode((string)($item['codigo_eda'] ?? ''));
+        if ($edaCode !== '') {
+            $edaCodes[$edaCode] = true;
+        }
+
+        $printerCode = normalizeDeviceCode((string)($item['codigo_impresora'] ?? ''));
+        if ($printerCode !== '') {
+            $printerCodes[$printerCode] = true;
+        }
+    }
+
+    return [
+        'eda' => $edaCodes,
+        'impresora' => $printerCodes,
+    ];
+}
+
+function collectPendingInventoryItems(ActaRegistry $registry, InventarioLookupService $lookupService): array
+{
+    $pendingItems = [];
+    foreach ($registry->search('') as $acta) {
+        if (!is_array($acta)) {
+            continue;
+        }
+        if (trim((string)($acta['estado'] ?? '')) !== 'prestado') {
+            continue;
+        }
+        if (trim((string)($acta['pdf'] ?? '')) === '') {
+            continue;
+        }
+
+        $edaCode = trim((string)($acta['codigo_eda'] ?? ''));
+        if ($edaCode === '') {
+            continue;
+        }
+
+        $stillDisponible = false;
+        try {
+            $equipo = $lookupService->buscarMovilPorCodigo($edaCode);
+            if (
+                $equipo !== null
+                && ($equipo['disponible'] ?? false) === true
+                && !isEstadoProduccion((string)($equipo['estado_eda'] ?? ''))
+            ) {
+                $stillDisponible = true;
+            }
+        } catch (Throwable $ignored) {
+            // skip devices that fail lookup (e.g. unknown format)
+        }
+
+        if (!$stillDisponible) {
+            continue;
+        }
+
+        $pendingItems[] = [
+            'codigo_eda'              => $edaCode,
+            'numero_serie'            => (string)($acta['numero_serie'] ?? ''),
+            'modelo_equipo'           => (string)($acta['modelo_equipo'] ?? ''),
+            'placa'                   => (string)($acta['placa'] ?? ''),
+            'agente'                  => (string)($acta['agente'] ?? ''),
+            'cedula'                  => (string)($acta['cedula'] ?? ''),
+            'codigo_impresora'        => (string)($acta['codigo_impresora'] ?? ''),
+            'numero_serie_impresora'  => (string)($acta['numero_serie_impresora'] ?? ''),
+            'modelo_impresora'        => (string)($acta['modelo_impresora'] ?? ''),
+            'created_at'              => (string)($acta['created_at'] ?? ''),
+            'acta_id'                 => (string)($acta['id'] ?? ''),
+        ];
+    }
+
+    return $pendingItems;
+}
 
 $apiAction = trim((string)($_GET['api'] ?? ''));
 if ($apiAction === 'equipo_por_codigo') {
@@ -41,10 +145,25 @@ if ($apiAction === 'equipo_por_codigo') {
             exit;
         }
 
+        $registry = new ActaRegistry();
+        $pendingIndex = buildPendingAssignmentIndex($registry);
+        $equipoCode = normalizeDeviceCode((string)($equipo['codigo_eda'] ?? $codigoEda));
+        $pendingInventorySync = isset($pendingIndex['eda'][$equipoCode])
+            && (($equipo['disponible'] ?? false) === true)
+            && !isEstadoProduccion((string)($equipo['estado_eda'] ?? ''));
+
+        if ($pendingInventorySync) {
+            $equipo['disponible'] = false;
+            $equipo['pendiente_cambios_inventario'] = true;
+            $equipo['mensaje_disponibilidad'] = 'Pendiente cambios en el inventario';
+        }
+
         echo json_encode([
             'ok' => true,
             'found' => true,
             'data' => $equipo,
+            'pending_inventory_sync' => $pendingInventorySync,
+            'pending_message' => $pendingInventorySync ? 'Pendiente cambios en el inventario' : '',
         ], JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
         exit;
     } catch (Throwable $e) {
@@ -83,10 +202,25 @@ if ($apiAction === 'impresora_por_codigo') {
             exit;
         }
 
+        $registry = new ActaRegistry();
+        $pendingIndex = buildPendingAssignmentIndex($registry);
+        $printerCode = normalizeDeviceCode((string)($impresora['codigo_impresora'] ?? $codigoImpresora));
+        $pendingInventorySync = isset($pendingIndex['impresora'][$printerCode])
+            && (($impresora['disponible'] ?? false) === true)
+            && !isEstadoProduccion((string)($impresora['estado_impresora'] ?? ''));
+
+        if ($pendingInventorySync) {
+            $impresora['disponible'] = false;
+            $impresora['pendiente_cambios_inventario'] = true;
+            $impresora['mensaje_disponibilidad'] = 'Pendiente cambios en el inventario';
+        }
+
         echo json_encode([
             'ok' => true,
             'found' => true,
             'data' => $impresora,
+            'pending_inventory_sync' => $pendingInventorySync,
+            'pending_message' => $pendingInventorySync ? 'Pendiente cambios en el inventario' : '',
         ], JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
         exit;
     } catch (Throwable $e) {
@@ -117,10 +251,36 @@ if ($apiAction === 'equipos_disponibles') {
         $lookupService = new InventarioLookupService();
         $items = $lookupService->listarMovilesDisponibles($source !== '' ? $source : null, $limit);
 
+        $registry = new ActaRegistry();
+        $pendingIndex = buildPendingAssignmentIndex($registry);
+        $filteredItems = [];
+        $pendingInventorySyncCount = 0;
+
+        foreach ($items as $item) {
+            if (!is_array($item)) {
+                continue;
+            }
+
+            $code = normalizeDeviceCode((string)($item['codigo_eda'] ?? ''));
+            $isPending = $code !== ''
+                && isset($pendingIndex['eda'][$code])
+                && (($item['disponible'] ?? false) === true)
+                && !isEstadoProduccion((string)($item['estado_eda'] ?? ''));
+
+            if ($isPending) {
+                $pendingInventorySyncCount++;
+                continue;
+            }
+
+            $filteredItems[] = $item;
+        }
+
         echo json_encode([
             'ok' => true,
-            'items' => $items,
-            'count' => count($items),
+            'items' => $filteredItems,
+            'count' => count($filteredItems),
+            'pending_inventory_sync_count' => $pendingInventorySyncCount,
+            'pending_message' => $pendingInventorySyncCount > 0 ? 'Pendiente cambios en el inventario' : '',
         ], JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
         exit;
     } catch (Throwable $e) {
@@ -151,10 +311,60 @@ if ($apiAction === 'impresoras_disponibles') {
         $lookupService = new InventarioLookupService();
         $items = $lookupService->listarImpresorasDisponibles($source !== '' ? $source : null, $limit);
 
+        $registry = new ActaRegistry();
+        $pendingIndex = buildPendingAssignmentIndex($registry);
+        $filteredItems = [];
+        $pendingInventorySyncCount = 0;
+
+        foreach ($items as $item) {
+            if (!is_array($item)) {
+                continue;
+            }
+
+            $code = normalizeDeviceCode((string)($item['codigo_impresora'] ?? ''));
+            $isPending = $code !== ''
+                && isset($pendingIndex['impresora'][$code])
+                && (($item['disponible'] ?? false) === true)
+                && !isEstadoProduccion((string)($item['estado_impresora'] ?? ''));
+
+            if ($isPending) {
+                $pendingInventorySyncCount++;
+                continue;
+            }
+
+            $filteredItems[] = $item;
+        }
+
         echo json_encode([
             'ok' => true,
-            'items' => $items,
-            'count' => count($items),
+            'items' => $filteredItems,
+            'count' => count($filteredItems),
+            'pending_inventory_sync_count' => $pendingInventorySyncCount,
+            'pending_message' => $pendingInventorySyncCount > 0 ? 'Pendiente cambios en el inventario' : '',
+        ], JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
+        exit;
+    } catch (Throwable $e) {
+        http_response_code(500);
+        echo json_encode([
+            'ok' => false,
+            'message' => $e->getMessage(),
+        ], JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
+        exit;
+    }
+}
+
+if ($apiAction === 'pendientes_inventario') {
+    header('Content-Type: application/json; charset=utf-8');
+
+    try {
+        $registry = new ActaRegistry();
+        $lookupService = new InventarioLookupService();
+        $pendingItems = collectPendingInventoryItems($registry, $lookupService);
+
+        echo json_encode([
+            'ok' => true,
+            'items' => $pendingItems,
+            'count' => count($pendingItems),
         ], JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
         exit;
     } catch (Throwable $e) {
@@ -247,6 +457,22 @@ if (loadPdfLibraries()) {
     }
 }
 
+// ── Pendientes de inventario (server-side data for navbar + pendientes view) ─
+$pendingNavbarCount = 0;
+$pendientesItems = [];
+try {
+    $pendReg = new ActaRegistry();
+    $pendLookup = new InventarioLookupService();
+    $allPendingItems = collectPendingInventoryItems($pendReg, $pendLookup);
+    $pendingNavbarCount = count($allPendingItems);
+    if (trim((string)($_GET['view'] ?? '')) === 'pendientes') {
+        $pendientesItems = $allPendingItems;
+    }
+} catch (Throwable $ignored) {
+    // DB not configured or registry unreadable — keep navbar count at 0
+}
+// ────────────────────────────────────────────────────────────────────────────
+
 if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     $formType = (string)($_POST['form_type'] ?? '');
     $viewFromForm = match ($formType) {
@@ -256,6 +482,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     };
 
     try {
+        $extraPdfPaths = [];
         if (!loadPdfLibraries()) {
             throw new RuntimeException('No se encontro vendor/autoload.php. Ejecuta composer install.');
         }
@@ -427,6 +654,11 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             $outputPath = $service->buildPrestamoPathByCode($codigoEda);
             $filePath = $service->generatePrestamo($_POST, $outputPath);
 
+            $withCapacitacion = trim((string)(($_POST['capacitacion']['habilitada'] ?? '0'))) === '1';
+            if ($withCapacitacion) {
+                $extraPdfPaths = $service->generateCapacitacionActas($_POST, $codigoEda);
+            }
+
             $relativePdf = str_replace('\\', '/', ltrim(str_replace(__DIR__, '', $filePath), '\\/'));
             $registry->registerPrestamo([
                 'codigo_eda' => $codigoEda,
@@ -447,6 +679,13 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         }
 
         $generated = basename($filePath);
+        $extraPdfUrls = [];
+        foreach ($extraPdfPaths as $extraPath) {
+            if (!is_string($extraPath) || trim($extraPath) === '') {
+                continue;
+            }
+            $extraPdfUrls[] = 'format/output/' . rawurlencode(basename($extraPath));
+        }
         $openInBlank = trim((string)($_POST['open_in_blank'] ?? '')) === '1';
         if ($openInBlank && in_array($formType, ['prestamo', 'devolucion'], true)) {
             $pdfUrl = 'format/output/' . rawurlencode($generated);
@@ -458,6 +697,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             $reloadViewJson = json_encode($viewFromForm, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
             $pdfUrlJson = json_encode($pdfUrl, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
             $reloadUrlJson = json_encode($reloadUrl, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
+            $extraPdfUrlsJson = json_encode($extraPdfUrls, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
 
             header('Content-Type: text/html; charset=utf-8');
             echo '<!doctype html><html lang="es"><head><meta charset="utf-8"><title>Generando PDF...</title>';
@@ -469,9 +709,13 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             echo 'const reloadView = ' . $reloadViewJson . ';';
             echo 'const reloadUrl = ' . $reloadUrlJson . ';';
             echo 'const pdfUrl = ' . $pdfUrlJson . ';';
+            echo 'const extraPdfUrls = ' . $extraPdfUrlsJson . ';';
             echo 'try { localStorage.setItem("prestamoEquipos_reload_view", JSON.stringify({ view: reloadView, ts: Date.now() })); } catch (e) {}';
             echo 'if (window.opener && !window.opener.closed) {';
             echo '  try { window.opener.location.href = reloadUrl; } catch (e) {}';
+            echo '}';
+            echo 'if (Array.isArray(extraPdfUrls)) {';
+            echo '  extraPdfUrls.forEach(function(u){ try { window.open(u, "_blank"); } catch (e) {} });';
             echo '}';
             echo 'window.location.replace(pdfUrl);';
             echo '</script>';
@@ -498,7 +742,7 @@ $pageTitle = ucfirst($viewKey) . ' de Equipos';
 <body>
     <?php include __DIR__ . '/View/partials/header.php'; ?>
 
-    <main class="container">
+    <main class="container" data-view="<?= htmlspecialchars($viewKey, ENT_QUOTES, 'UTF-8') ?>">
         <?php include $currentView; ?>
     </main>
 

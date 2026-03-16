@@ -651,6 +651,75 @@ textarea {
     color: #1f7a4c;
 }
 
+/* ── Pendientes de inventario (dedicated view) ──────────────────────────── */
+.pendientes-empty {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 0.7rem;
+    padding: 2.5rem 1rem;
+    color: #1f7a4c;
+    text-align: center;
+}
+
+.pendientes-empty svg {
+    color: #1f7a4c;
+    opacity: 0.75;
+}
+
+.pendientes-empty p {
+    font-size: 0.95rem;
+    margin: 0;
+}
+
+.pendientes-desc {
+    font-size: 0.9rem;
+    color: #5a3e00;
+    background: #fffbea;
+    border-left: 3px solid #e6b800;
+    padding: 0.65rem 0.9rem;
+    border-radius: 4px;
+    margin-bottom: 1rem;
+}
+
+.pendientes-count-bar {
+    margin-bottom: 0.75rem;
+}
+
+.pendientes-count-badge {
+    display: inline-block;
+    background: #e6b800;
+    color: #4a3200;
+    font-size: 0.82rem;
+    font-weight: 700;
+    padding: 0.25rem 0.65rem;
+    border-radius: 999px;
+}
+
+main[data-view="pendientes"] {
+    width: min(100% - 2rem, 1260px);
+}
+
+.pendientes-table {
+    width: 100%;
+}
+
+.pendientes-table th,
+.pendientes-table td {
+    white-space: nowrap;
+    font-size: 0.92rem;
+    padding: 0.5rem 0.55rem;
+}
+
+.pendientes-table thead th {
+    text-align: center;
+}
+
+.pdfs-table thead th {
+    text-align: center;
+}
+/* ─────────────────────────────────────────────────────────────────────── */
+
 .inventory-list-table-wrap {
     max-height: 62vh;
     overflow: auto;
@@ -747,6 +816,70 @@ textarea {
     background: #fff1f1;
     border: 1px solid #f0c1c1;
     color: #8a2323;
+}
+
+.capacitacion-toggle-wrap {
+    margin-top: 0.5rem;
+    margin-bottom: 0.2rem;
+    padding: 0.7rem 0.85rem;
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    background: #f8fbff;
+}
+
+.capacitacion-switch {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.6rem;
+    cursor: pointer;
+    user-select: none;
+}
+
+.capacitacion-switch input[type="checkbox"] {
+    position: absolute;
+    opacity: 0;
+    pointer-events: none;
+}
+
+.capacitacion-switch-track {
+    width: 48px;
+    height: 26px;
+    border-radius: 999px;
+    background: #c8d4df;
+    position: relative;
+    transition: background-color 0.2s ease;
+    flex: 0 0 auto;
+}
+
+.capacitacion-switch-thumb {
+    position: absolute;
+    top: 3px;
+    left: 3px;
+    width: 20px;
+    height: 20px;
+    border-radius: 50%;
+    background: #fff;
+    box-shadow: 0 1px 3px rgba(0, 0, 0, 0.18);
+    transition: transform 0.2s ease;
+}
+
+.capacitacion-switch input[type="checkbox"]:checked + .capacitacion-switch-track {
+    background: #0a6a95;
+}
+
+.capacitacion-switch input[type="checkbox"]:checked + .capacitacion-switch-track .capacitacion-switch-thumb {
+    transform: translateX(22px);
+}
+
+.capacitacion-switch-label {
+    font-weight: 700;
+    color: #123a58;
+}
+
+.capacitacion-help {
+    margin: 0.35rem 0 0;
+    font-size: 0.82rem;
+    color: var(--muted);
 }
 
 .pdf-link {

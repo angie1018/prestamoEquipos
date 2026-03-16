@@ -8,12 +8,16 @@
             <?php
             $activeView = (string)($viewKey ?? 'asignacion');
             $navItems = [
-                'asignacion' => 'Asignación',
-                'devolucion' => 'Devolución',
-                'novedades' => 'Novedades',
-                'pdfs' => 'PDFs',
+                'asignacion'  => 'Asignación',
+                'devolucion'  => 'Devolución',
+                'novedades'   => 'Novedades',
+                'pdfs'        => 'PDFs',
+                'pendientes'  => 'Pendientes',
             ];
             foreach ($navItems as $view => $label):
+                if ($view === 'pendientes') {
+                    $label .= ' (' . (int)($pendingNavbarCount ?? 0) . ')';
+                }
                 $isActive = ($activeView === $view);
             ?>
                 <a

@@ -75,7 +75,7 @@ $monthLabels = [
         <?php if (count($items) === 0) continue; ?>
         <h3>Año <?= htmlspecialchars((string)$year, ENT_QUOTES, 'UTF-8') ?> (<?= count($items) ?>)</h3>
         <div class="table-wrap">
-            <table class="basic-table">
+            <table class="basic-table pdfs-table">
                 <thead>
                     <tr>
                         <th>Codigo EDA</th>
