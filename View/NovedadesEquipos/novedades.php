@@ -56,13 +56,24 @@ $monthLabels = [
                 <input type="text" name="q" value="<?= htmlspecialchars((string)($actaSearchQuery ?? ''), ENT_QUOTES, 'UTF-8') ?>" placeholder="Nombre, cedula, placa, EDA, impresora, serial o modelo">
             </label>
         </div>
-        <button type="submit" class="search-btn">Buscar</button>
+        <button type="submit" class="search-btn">
+            <span>Buscar</span>
+            <span class="search-btn-icon" aria-hidden="true">
+                <svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" focusable="false" aria-hidden="true">
+                    <path d="M11.1 22H6a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h8a2.4 2.4 0 0 1 1.706.706l3.589 3.588A2.4 2.4 0 0 1 20 8v3.25"/>
+                    <path d="M14 2v5a1 1 0 0 0 1 1h5"/>
+                    <path d="m21 22-2.88-2.88"/>
+                    <circle cx="16" cy="17" r="3"/>
+                </svg>
+            </span>
+        </button>
     </form>
 
     <?php if (isset($_GET['ok']) && ($_GET['ok'] === '1') && !empty($_GET['file'])): ?>
         <p class="flash-success">
             Novedad registrada correctamente en:
-            <a href="format/output/<?= htmlspecialchars((string)$_GET['file'], ENT_QUOTES, 'UTF-8') ?>" target="_blank" rel="noopener">
+            <a class="pdf-link" href="format/output/<?= htmlspecialchars((string)$_GET['file'], ENT_QUOTES, 'UTF-8') ?>" target="_blank" rel="noopener">
+                <img src="assets/img/GCA.png" alt="" class="pdf-link-icon" aria-hidden="true">
                 <?= htmlspecialchars((string)$_GET['file'], ENT_QUOTES, 'UTF-8') ?>
             </a>
         </p>
@@ -270,6 +281,50 @@ $monthLabels = [
     if (actaSelect) {
         actaSelect.addEventListener('change', updateLimitUi);
     }
+
+    function shouldAutoOpenActaSelect() {
+        const params = new URLSearchParams(window.location.search);
+        const hasQuery = String(params.get('q') || '').trim() !== '';
+        const year = String(params.get('year') || '').trim();
+        const month = String(params.get('month') || '').trim();
+        const hasYear = year !== '' && year !== 'todos';
+        const hasMonth = month !== '' && month !== 'todos';
+        return hasQuery || hasYear || hasMonth;
+    }
+
+    function autoOpenSelectIfSearched(select) {
+        if (!(select instanceof HTMLSelectElement)) return;
+        if (!shouldAutoOpenActaSelect()) return;
+        if (select.options.length <= 1) return;
+
+        if (!select.value && select.options.length > 1) {
+            select.selectedIndex = 1;
+        }
+
+        select.focus();
+        if (typeof select.showPicker === 'function') {
+            try {
+                select.showPicker();
+                return;
+            } catch (err) {
+                // fallback below when showPicker is not allowed
+            }
+        }
+
+        const expandedSize = Math.min(Math.max(4, select.options.length), 10);
+        select.size = expandedSize;
+        const collapse = function () {
+            select.size = 1;
+            select.removeEventListener('blur', collapse);
+            select.removeEventListener('change', collapse);
+        };
+        select.addEventListener('blur', collapse);
+        select.addEventListener('change', collapse);
+        window.setTimeout(collapse, 5000);
+    }
+
+    autoOpenSelectIfSearched(actaSelect);
+
     updateLimitUi();
 })();
 </script>

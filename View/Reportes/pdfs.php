@@ -50,7 +50,18 @@ $monthLabels = [
                 <input type="text" name="q" value="<?= htmlspecialchars((string)($actaSearchQuery ?? ''), ENT_QUOTES, 'UTF-8') ?>" placeholder="EDA, agente, cedula, placa, impresora o serial">
             </label>
         </div>
-        <button type="submit" class="search-btn">Filtrar</button>
+        <button type="submit" class="search-btn">
+            <span>Filtrar</span>
+            <span class="search-btn-icon" aria-hidden="true">
+                <svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" focusable="false" aria-hidden="true">
+                    <path d="m3 16 4 4 4-4"/>
+                    <path d="M7 20V4"/>
+                    <path d="M11 4h4"/>
+                    <path d="M11 8h7"/>
+                    <path d="M11 12h10"/>
+                </svg>
+            </span>
+        </button>
     </form>
 
     <p class="flash-success">Total PDFs encontrados: <?= (int)$totalPdfs ?></p>
@@ -84,7 +95,10 @@ $monthLabels = [
                             <td><?= htmlspecialchars((string)($acta['estado'] ?? ''), ENT_QUOTES, 'UTF-8') ?></td>
                             <td>
                                 <?php if ($pdfPath !== ''): ?>
-                                    <a href="<?= htmlspecialchars($pdfPath, ENT_QUOTES, 'UTF-8') ?>" target="_blank" rel="noopener">Abrir PDF</a>
+                                    <a class="pdf-link" href="<?= htmlspecialchars($pdfPath, ENT_QUOTES, 'UTF-8') ?>" target="_blank" rel="noopener">
+                                        <img src="assets/img/GCA.png" alt="" class="pdf-link-icon" aria-hidden="true">
+                                        Abrir PDF
+                                    </a>
                                 <?php else: ?>
                                     <span>No disponible</span>
                                 <?php endif; ?>

@@ -749,6 +749,20 @@ textarea {
     color: #8a2323;
 }
 
+.pdf-link {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.35rem;
+}
+
+.pdf-link-icon {
+    width: 16px;
+    height: 16px;
+    object-fit: contain;
+    border-radius: 3px;
+    flex: 0 0 16px;
+}
+
 .search-form {
     margin: 0.75rem 0 1rem;
     display: grid;
@@ -801,6 +815,17 @@ textarea {
 .search-btn {
     height: 40px;
     min-width: 110px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 0.4rem;
+}
+
+.search-btn-icon {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    line-height: 1;
 }
 
 .novedades-grid {

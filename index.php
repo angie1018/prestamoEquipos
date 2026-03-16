@@ -447,6 +447,39 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         }
 
         $generated = basename($filePath);
+        $openInBlank = trim((string)($_POST['open_in_blank'] ?? '')) === '1';
+        if ($openInBlank && in_array($formType, ['prestamo', 'devolucion'], true)) {
+            $pdfUrl = 'format/output/' . rawurlencode($generated);
+            $reloadUrl = '?view=' . urlencode($viewFromForm);
+            $faviconFsPath = __DIR__ . '/assets/img/GCA_favicon.png';
+            $faviconVersion = file_exists($faviconFsPath) ? (string)filemtime($faviconFsPath) : (string)time();
+            $faviconIcoUrl = 'favicon.ico?v=' . rawurlencode($faviconVersion);
+            $faviconPngUrl = 'assets/img/GCA_favicon.png?v=' . rawurlencode($faviconVersion);
+            $reloadViewJson = json_encode($viewFromForm, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
+            $pdfUrlJson = json_encode($pdfUrl, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
+            $reloadUrlJson = json_encode($reloadUrl, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
+
+            header('Content-Type: text/html; charset=utf-8');
+            echo '<!doctype html><html lang="es"><head><meta charset="utf-8"><title>Generando PDF...</title>';
+            echo '<link rel="icon" type="image/x-icon" href="' . htmlspecialchars($faviconIcoUrl, ENT_QUOTES, 'UTF-8') . '">';
+            echo '<link rel="shortcut icon" href="' . htmlspecialchars($faviconIcoUrl, ENT_QUOTES, 'UTF-8') . '">';
+            echo '<link rel="icon" type="image/png" href="' . htmlspecialchars($faviconPngUrl, ENT_QUOTES, 'UTF-8') . '">';
+            echo '</head><body>';
+            echo '<script>';
+            echo 'const reloadView = ' . $reloadViewJson . ';';
+            echo 'const reloadUrl = ' . $reloadUrlJson . ';';
+            echo 'const pdfUrl = ' . $pdfUrlJson . ';';
+            echo 'try { localStorage.setItem("prestamoEquipos_reload_view", JSON.stringify({ view: reloadView, ts: Date.now() })); } catch (e) {}';
+            echo 'if (window.opener && !window.opener.closed) {';
+            echo '  try { window.opener.location.href = reloadUrl; } catch (e) {}';
+            echo '}';
+            echo 'window.location.replace(pdfUrl);';
+            echo '</script>';
+            echo '<noscript><a href="' . htmlspecialchars($pdfUrl, ENT_QUOTES, 'UTF-8') . '">Abrir PDF</a></noscript>';
+            echo '</body></html>';
+            exit;
+        }
+
         header('Location: ?view=' . urlencode($viewFromForm) . '&ok=1&file=' . urlencode($generated));
         exit;
     } catch (Throwable $e) {

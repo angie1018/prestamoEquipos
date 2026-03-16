@@ -59,7 +59,8 @@ $signaturesLocked = isset($_GET['ok']) && ((string)$_GET['ok'] === '1');
     <?php if (isset($_GET['ok']) && ($_GET['ok'] === '1') && !empty($_GET['file'])): ?>
         <p class="flash-success">
             PDF generado correctamente:
-            <a href="format/output/<?= htmlspecialchars((string)$_GET['file'], ENT_QUOTES, 'UTF-8') ?>" target="_blank" rel="noopener">
+            <a class="pdf-link" href="format/output/<?= htmlspecialchars((string)$_GET['file'], ENT_QUOTES, 'UTF-8') ?>" target="_blank" rel="noopener">
+                <img src="assets/img/GCA.png" alt="" class="pdf-link-icon" aria-hidden="true">
                 <?= htmlspecialchars((string)$_GET['file'], ENT_QUOTES, 'UTF-8') ?>
             </a>
         </p>
@@ -71,8 +72,9 @@ $signaturesLocked = isset($_GET['ok']) && ((string)$_GET['ok'] === '1');
         <p class="flash-error"><?= htmlspecialchars((string)$_GET['error'], ENT_QUOTES, 'UTF-8') ?></p>
     <?php endif; ?>
 
-    <form class="data-form" method="post" action="?view=asignacion" data-signatures-locked="<?= $signaturesLocked ? '1' : '0' ?>">
+    <form class="data-form" method="post" action="?view=asignacion" target="_blank" data-signatures-locked="<?= $signaturesLocked ? '1' : '0' ?>">
         <input type="hidden" name="form_type" value="prestamo">
+        <input type="hidden" name="open_in_blank" value="1">
         <input type="hidden" id="prestamo_fecha" name="prestamo[fecha]" value="<?= htmlspecialchars($prestamoElementos['fecha'], ENT_QUOTES, 'UTF-8') ?>">
         <input type="hidden" id="prestamo_hora" name="prestamo[hora]" value="<?= htmlspecialchars($prestamoElementos['hora'], ENT_QUOTES, 'UTF-8') ?>">
 
@@ -115,8 +117,13 @@ $signaturesLocked = isset($_GET['ok']) && ((string)$_GET['ok'] === '1');
                     <div class="lookup-actions">
                         <button type="button" id="btn_consultar_inventario" class="secondary-btn lookup-btn" aria-label="Consultar inventario" title="Consultar inventario">
                             <span class="lookup-btn-icon" aria-hidden="true">
-                                <svg viewBox="0 0 24 24" width="16" height="16" focusable="false" aria-hidden="true">
-                                    <path d="M10.5 3a7.5 7.5 0 1 1 4.62 13.41l4.73 4.73a1 1 0 0 1-1.42 1.42l-4.73-4.73A7.5 7.5 0 0 1 10.5 3zm0 2a5.5 5.5 0 1 0 0 11 5.5 5.5 0 0 0 0-11z" fill="currentColor"/>
+                                <svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" focusable="false" aria-hidden="true">
+                                    <path stroke="none" d="M0 0h24v24H0z" fill="none"/>
+                                    <path d="M4 6h16"/>
+                                    <path d="M6 12h8.5"/>
+                                    <path d="M9 18h2"/>
+                                    <path d="M15 18c0 .796 .316 1.559 .879 2.121c.563 .563 1.326 .879 2.121 .879c.796 0 1.559 -.316 2.121 -.879c.563 -.563 .879 -1.326 .879 -2.121c0 -.796 -.316 -1.559 -.879 -2.121c-.563 -.563 -1.326 -.879 -2.121 -.879c-.796 0 -1.559 .316 -2.121 .879c-.563 .563 -.879 1.326 -.879 2.121"/>
+                                    <path d="M20.2 20.2l1.8 1.8"/>
                                 </svg>
                             </span>
                         </button>
@@ -167,8 +174,13 @@ $signaturesLocked = isset($_GET['ok']) && ((string)$_GET['ok'] === '1');
                     <div class="lookup-actions">
                         <button type="button" id="btn_consultar_impresora" class="secondary-btn lookup-btn" aria-label="Consultar impresora" title="Consultar impresora">
                             <span class="lookup-btn-icon" aria-hidden="true">
-                                <svg viewBox="0 0 24 24" width="16" height="16" focusable="false" aria-hidden="true">
-                                    <path d="M10.5 3a7.5 7.5 0 1 1 4.62 13.41l4.73 4.73a1 1 0 0 1-1.42 1.42l-4.73-4.73A7.5 7.5 0 0 1 10.5 3zm0 2a5.5 5.5 0 1 0 0 11 5.5 5.5 0 0 0 0-11z" fill="currentColor"/>
+                                <svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" focusable="false" aria-hidden="true">
+                                    <path stroke="none" d="M0 0h24v24H0z" fill="none"/>
+                                    <path d="M4 6h16"/>
+                                    <path d="M6 12h8.5"/>
+                                    <path d="M9 18h2"/>
+                                    <path d="M15 18c0 .796 .316 1.559 .879 2.121c.563 .563 1.326 .879 2.121 .879c.796 0 1.559 -.316 2.121 -.879c.563 -.563 .879 -1.326 .879 -2.121c0 -.796 -.316 -1.559 -.879 -2.121c-.563 -.563 -1.326 -.879 -2.121 -.879c-.796 0 -1.559 .316 -2.121 .879c-.563 .563 -.879 1.326 -.879 2.121"/>
+                                    <path d="M20.2 20.2l1.8 1.8"/>
                                 </svg>
                             </span>
                         </button>
@@ -323,6 +335,7 @@ $signaturesLocked = isset($_GET['ok']) && ((string)$_GET['ok'] === '1');
     const lookupActionsMenu = document.getElementById('lookup_actions_menu');
     const lookupActionConsultarBtn = document.getElementById('lookup_action_consultar');
     const lookupActionDisponiblesBtn = document.getElementById('lookup_action_disponibles');
+    const RELOAD_SIGNAL_KEY = 'prestamoEquipos_reload_view';
     let lookupInProgress = false;
     let lookupImpresoraInProgress = false;
     let inventoryListInProgress = false;
@@ -346,6 +359,18 @@ $signaturesLocked = isset($_GET['ok']) && ((string)$_GET['ok'] === '1');
     }
 
     updateBodyModalState();
+
+    window.addEventListener('storage', function (event) {
+        if (!event || event.key !== RELOAD_SIGNAL_KEY || !event.newValue) return;
+        try {
+            const payload = JSON.parse(String(event.newValue));
+            if (payload && payload.view === 'asignacion') {
+                window.location.href = '?view=asignacion';
+            }
+        } catch (err) {
+            // ignore malformed payloads
+        }
+    });
 
     function closeLookupActionsMenu() {
         if (!lookupActionsMenu) return;

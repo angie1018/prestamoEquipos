@@ -63,19 +63,30 @@ $signaturesLocked = isset($_GET['ok']) && ((string)$_GET['ok'] === '1');
                 <input type="text" name="q" value="<?= htmlspecialchars((string)($actaSearchQuery ?? ''), ENT_QUOTES, 'UTF-8') ?>" placeholder="Nombre, cedula, placa, EDA, impresora, serial o modelo">
             </label>
         </div>
-        <button type="submit" class="search-btn">Buscar</button>
+        <button type="submit" class="search-btn">
+            <span>Buscar</span>
+            <span class="search-btn-icon" aria-hidden="true">
+                <svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" focusable="false" aria-hidden="true">
+                    <path d="M11.1 22H6a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h8a2.4 2.4 0 0 1 1.706.706l3.589 3.588A2.4 2.4 0 0 1 20 8v3.25"/>
+                    <path d="M14 2v5a1 1 0 0 0 1 1h5"/>
+                    <path d="m21 22-2.88-2.88"/>
+                    <circle cx="16" cy="17" r="3"/>
+                </svg>
+            </span>
+        </button>
     </form>
 
     <?php if (!empty($_GET['error'])): ?>
         <p class="flash-error"><?= htmlspecialchars((string)$_GET['error'], ENT_QUOTES, 'UTF-8') ?></p>
     <?php endif; ?>
 
-    <form class="data-form" method="post" action="?view=devolucion" data-signatures-locked="<?= $signaturesLocked ? '1' : '0' ?>">
+    <form class="data-form" method="post" action="?view=devolucion" target="_blank" data-signatures-locked="<?= $signaturesLocked ? '1' : '0' ?>">
         <input type="hidden" name="form_type" value="devolucion">
+        <input type="hidden" name="open_in_blank" value="1">
         <input type="hidden" id="devolucion_fecha" name="devolucion_movil[fecha]" value="<?= htmlspecialchars($devolucionMovil['fecha'], ENT_QUOTES, 'UTF-8') ?>">
         <input type="hidden" id="devolucion_hora" name="devolucion_movil[hora]" value="<?= htmlspecialchars($devolucionMovil['hora'], ENT_QUOTES, 'UTF-8') ?>">
         <label>Acta asociada para devolucion
-            <select name="acta_id" required>
+            <select name="acta_id" id="devolucion_acta_id" required>
                 <option value="">Selecciona un acta</option>
                 <?php foreach (($actaYears ?? []) as $year): ?>
                     <?php $actasDelAno = (array)($groupedActaResults[$year] ?? []); ?>
@@ -219,6 +230,7 @@ $signaturesLocked = isset($_GET['ok']) && ((string)$_GET['ok'] === '1');
     const modalConfirmBtn = document.getElementById('signature_modal_confirm');
     const modalCtx = modalCanvas ? modalCanvas.getContext('2d') : null;
     const form = document.querySelector('form.data-form');
+    const RELOAD_SIGNAL_KEY = 'prestamoEquipos_reload_view';
     const signaturesLocked = form && form.getAttribute('data-signatures-locked') === '1';
     const signatureState = {};
     Object.keys(signatureTargets).forEach(function (signatureId) {
@@ -227,6 +239,19 @@ $signaturesLocked = isset($_GET['ok']) && ((string)$_GET['ok'] === '1');
     if (modal) {
         modal.style.display = modal.hidden ? 'none' : 'flex';
     }
+
+    window.addEventListener('storage', function (event) {
+        if (!event || event.key !== RELOAD_SIGNAL_KEY || !event.newValue) return;
+        try {
+            const payload = JSON.parse(String(event.newValue));
+            if (payload && payload.view === 'devolucion') {
+                window.location.href = '?view=devolucion';
+            }
+        } catch (err) {
+            // ignore malformed payloads
+        }
+    });
+
     let activeSignatureId = '';
     let drawing = false;
 
@@ -427,6 +452,48 @@ $signaturesLocked = isset($_GET['ok']) && ((string)$_GET['ok'] === '1');
 
     enableChecklistCellClick();
     syncLocalDateTime();
+
+    function shouldAutoOpenActaSelect() {
+        const params = new URLSearchParams(window.location.search);
+        const hasQuery = String(params.get('q') || '').trim() !== '';
+        const year = String(params.get('year') || '').trim();
+        const hasYear = year !== '' && year !== 'todos';
+        return hasQuery || hasYear;
+    }
+
+    function autoOpenSelectIfSearched(selectId) {
+        const select = document.getElementById(selectId);
+        if (!(select instanceof HTMLSelectElement)) return;
+        if (!shouldAutoOpenActaSelect()) return;
+        if (select.options.length <= 1) return;
+
+        if (!select.value && select.options.length > 1) {
+            select.selectedIndex = 1;
+        }
+
+        select.focus();
+        if (typeof select.showPicker === 'function') {
+            try {
+                select.showPicker();
+                return;
+            } catch (err) {
+                // fallback below when showPicker is not allowed
+            }
+        }
+
+        const expandedSize = Math.min(Math.max(4, select.options.length), 10);
+        select.size = expandedSize;
+        const collapse = function () {
+            select.size = 1;
+            select.removeEventListener('blur', collapse);
+            select.removeEventListener('change', collapse);
+        };
+        select.addEventListener('blur', collapse);
+        select.addEventListener('change', collapse);
+        window.setTimeout(collapse, 5000);
+    }
+
+    autoOpenSelectIfSearched('devolucion_acta_id');
 
     if (form) {
         form.addEventListener('submit', function (e) {
