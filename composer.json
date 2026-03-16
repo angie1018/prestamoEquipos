@@ -1,0 +1,14 @@
+{
+  "name": "prestamo-equipos/app",
+  "description": "Base para prestamo y devolucion de equipos con edicion sobre PDF",
+  "type": "project",
+  "require": {
+    "setasign/fpdf": "^1.8",
+    "setasign/fpdi": "^2.6"
+  },
+  "autoload": {
+    "psr-4": {
+      "PrestamoEquipos\\": "logicaGuardado/"
+    }
+  }
+}
