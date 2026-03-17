@@ -9,6 +9,9 @@
             $activeView = (string)($viewKey ?? 'asignacion');
             $navItems = [
                 'asignacion'  => 'Asignación',
+                'digitalizacion' => 'Digitalización',
+                'copias'      => 'Copias',
+                'capacitacion' => 'Capacitación',
                 'devolucion'  => 'Devolución',
                 'novedades'   => 'Novedades',
                 'pdfs'        => 'PDFs',

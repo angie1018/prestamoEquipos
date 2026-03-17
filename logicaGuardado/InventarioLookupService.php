@@ -34,7 +34,7 @@ class InventarioLookupService
         $conn = $this->openConnection($config);
 
         try {
-            $sql = $this->buildLookupSql($source);
+            $sql = $this->buildLookupSql($source, $conn);
 
             $stmt = $conn->prepare($sql);
             if ($stmt === false) {
@@ -64,6 +64,19 @@ class InventarioLookupService
                 'numero_simcard' => trim((string)($row['numero_simcard'] ?? '')),
                 'modelo_equipo' => trim((string)($row['modelo'] ?? '')),
                 'estado_eda' => $estado,
+                'fecha_asignacion' => trim((string)($row['fecha_asignacion'] ?? '')),
+                'placa_agente' => trim((string)($row['placa_agente'] ?? '')),
+                'agente_nombre' => trim((string)($row['agente_nombre'] ?? '')),
+                'nombres_agente' => '',
+                'apellidos_agente' => '',
+                'cedula_agente' => trim((string)($row['cedula_agente'] ?? '')),
+                'celular_agente' => trim((string)($row['celular_agente'] ?? '')),
+                'empresa_unidad_agente' => 'Secretaría de Movilidad',
+                'direccion_agente' => '',
+                'codigo_impresora_asociada' => $this->formatPrinterCodeForSource((string)($row['codigo_impresora'] ?? ''), $source),
+                'numero_serie_impresora_asociada' => trim((string)($row['serial_impresora'] ?? '')),
+                'modelo_impresora_asociada' => trim((string)($row['modelo_impresora'] ?? '')),
+                'estado_impresora_asociada' => trim((string)($row['estado_impresora'] ?? '')),
                 'disponible' => $this->isEstadoDisponible($estado),
                 'fuente' => $source,
             ];
@@ -139,7 +152,7 @@ class InventarioLookupService
             $items = [];
 
             foreach ($sources as $itemSource) {
-                $sql = $this->buildAvailableMovilesSql($itemSource);
+                $sql = $this->buildAvailableMovilesSql($itemSource, $conn);
                 $stmt = $conn->prepare($sql);
                 if ($stmt === false) {
                     throw new RuntimeException('No fue posible preparar el listado de moviles disponibles.');
@@ -172,6 +185,12 @@ class InventarioLookupService
                             'numero_simcard' => trim((string)($row['numero_simcard'] ?? '')),
                             'modelo_equipo' => trim((string)($row['modelo'] ?? '')),
                             'estado_eda' => trim((string)($row['estado_eda'] ?? 'Disponible')),
+                            'codigo_impresora_asociada' => $this->formatPrinterCodeForSource((string)($row['codigo_impresora'] ?? ''), $itemSource),
+                            'estado_impresora_asociada' => trim((string)($row['estado_impresora'] ?? '')),
+                            'fecha_capacitacion_eda' => trim((string)($row['fecha_capacitacion_eda'] ?? '')),
+                            'fecha_entrega_eda' => trim((string)($row['fecha_entrega_eda'] ?? '')),
+                            'fecha_capacitacion_impresora' => trim((string)($row['fecha_capacitacion_impresora'] ?? '')),
+                            'fecha_entrega_impresora' => trim((string)($row['fecha_entrega_impresora'] ?? '')),
                             'disponible' => true,
                             'fuente' => $itemSource,
                         ];
@@ -287,11 +306,30 @@ class InventarioLookupService
 
         if ($source === 'zebra') {
             if (str_ends_with($compact, '-Z')) {
-                return $compact;
+                return $this->padNumericEdaCode($compact);
             }
             if (str_ends_with($compact, 'Z')) {
-                return substr($compact, 0, -1) . '-Z';
+                return $this->padNumericEdaCode(substr($compact, 0, -1) . '-Z');
             }
+        }
+
+        if ($source === 'sesdii') {
+            if (str_ends_with($compact, '-A')) {
+                return $this->padNumericEdaCode($compact);
+            }
+            if (str_ends_with($compact, 'A')) {
+                return $this->padNumericEdaCode(substr($compact, 0, -1) . '-A');
+            }
+        }
+
+        return $this->padNumericEdaCode($compact);
+    }
+
+    private function padNumericEdaCode(string $value): string
+    {
+        $compact = $this->normalizeSimpleCode($value);
+        if (preg_match('/^(\d+)-(A|Z)$/', $compact, $m) === 1) {
+            return str_pad($m[1], 3, '0', STR_PAD_LEFT) . '-' . $m[2];
         }
 
         return $compact;
@@ -366,8 +404,32 @@ class InventarioLookupService
         ";
     }
 
-    private function buildAvailableMovilesSql(string $source): string
+    private function buildAvailableMovilesSql(string $source, mysqli $conn): string
     {
+        $table = $source === 'zebra' ? 'dispositivos_zebra' : 'dispositivos_sesdii';
+        $alias = $source === 'zebra' ? 'z' : 's';
+
+        $fechaCapEdaExpr = $this->optionalDateSelectExpr(
+            $this->firstExistingColumn($conn, $table, ['fecha_capacitacion_eda', 'fecha_capacitacion']),
+            'fecha_capacitacion_eda',
+            $alias
+        );
+        $fechaEntregaEdaExpr = $this->optionalDateSelectExpr(
+            $this->firstExistingColumn($conn, $table, ['fecha_entrega_eda', 'fecha_entrega']),
+            'fecha_entrega_eda',
+            $alias
+        );
+        $fechaCapImpExpr = $this->optionalDateSelectExpr(
+            $this->firstExistingColumn($conn, $table, ['fecha_capacitacion_impresora', 'fecha_capacitacion']),
+            'fecha_capacitacion_impresora',
+            $alias
+        );
+        $fechaEntregaImpExpr = $this->optionalDateSelectExpr(
+            $this->firstExistingColumn($conn, $table, ['fecha_entrega_impresora', 'fecha_entrega']),
+            'fecha_entrega_impresora',
+            $alias
+        );
+
         if ($source === 'zebra') {
             return "
                 SELECT
@@ -378,10 +440,17 @@ class InventarioLookupService
                         NULLIF(TRIM(z.linea_movistar), '')
                     ) AS numero_simcard,
                     z.modelo,
-                    e.estado_nombre AS estado_eda
+                    z.codigo_impresora,
+                    e.estado_nombre AS estado_eda,
+                    ei.estado_nombre AS estado_impresora,
+                    $fechaCapEdaExpr,
+                    $fechaEntregaEdaExpr,
+                    $fechaCapImpExpr,
+                    $fechaEntregaImpExpr
                 FROM dispositivos_zebra z
                 LEFT JOIN estado e ON z.estado_eda_id = e.id
-                WHERE LOWER(TRIM(COALESCE(e.estado_nombre, ''))) = 'disponible'
+                LEFT JOIN estado ei ON z.estado_impresora_id = ei.id
+                WHERE LOWER(TRIM(COALESCE(e.estado_nombre, ''))) IN ('disponible', 'entrega pendiente', 'pendiente entrega')
                 ORDER BY z.id DESC
                 LIMIT ?
             ";
@@ -396,13 +465,73 @@ class InventarioLookupService
                     NULLIF(TRIM(s.serial_sim), '')
                 ) AS numero_simcard,
                 s.modelo,
-                e.estado_nombre AS estado_eda
+                s.codigo_impresora,
+                e.estado_nombre AS estado_eda,
+                ei.estado_nombre AS estado_impresora,
+                $fechaCapEdaExpr,
+                $fechaEntregaEdaExpr,
+                $fechaCapImpExpr,
+                $fechaEntregaImpExpr
             FROM dispositivos_sesdii s
             LEFT JOIN estado e ON s.estado_eda_id = e.id
-            WHERE LOWER(TRIM(COALESCE(e.estado_nombre, ''))) = 'disponible'
+            LEFT JOIN estado ei ON s.estado_impresora_id = ei.id
+            WHERE LOWER(TRIM(COALESCE(e.estado_nombre, ''))) IN ('disponible', 'entrega pendiente', 'pendiente entrega')
             ORDER BY s.id DESC
             LIMIT ?
         ";
+    }
+
+    private function firstExistingColumn(mysqli $conn, string $table, array $candidates): ?string
+    {
+        foreach ($candidates as $column) {
+            $sql = "
+                SELECT 1
+                FROM INFORMATION_SCHEMA.COLUMNS
+                WHERE TABLE_SCHEMA = DATABASE()
+                  AND TABLE_NAME = ?
+                  AND COLUMN_NAME = ?
+                LIMIT 1
+            ";
+            $stmt = $conn->prepare($sql);
+            if ($stmt === false) {
+                continue;
+            }
+
+            try {
+                $tableName = trim($table);
+                $columnName = trim((string)$column);
+                $stmt->bind_param('ss', $tableName, $columnName);
+                if (!$stmt->execute()) {
+                    continue;
+                }
+                $result = $stmt->get_result();
+                if ($result !== false && $result->fetch_assoc()) {
+                    return $columnName;
+                }
+            } finally {
+                $stmt->close();
+            }
+        }
+
+        return null;
+    }
+
+    private function optionalDateSelectExpr(?string $column, string $outputAlias, string $tableAlias): string
+    {
+        if ($column === null || $column === '') {
+            return "'' AS $outputAlias";
+        }
+
+        return "TRIM(COALESCE($tableAlias.$column, '')) AS $outputAlias";
+    }
+
+    private function optionalTextSelectExpr(?string $column, string $outputAlias, string $tableAlias): string
+    {
+        if ($column === null || $column === '') {
+            return "'' AS $outputAlias";
+        }
+
+        return "TRIM(COALESCE($tableAlias.$column, '')) AS $outputAlias";
     }
 
     private function buildAvailableImpresorasSql(string $source): string
@@ -416,7 +545,7 @@ class InventarioLookupService
                     e.estado_nombre AS estado_impresora
                 FROM dispositivos_sesdii s
                 LEFT JOIN estado e ON s.estado_impresora_id = e.id
-                WHERE LOWER(TRIM(COALESCE(e.estado_nombre, ''))) = 'disponible'
+                WHERE LOWER(TRIM(COALESCE(e.estado_nombre, ''))) IN ('disponible', 'entrega pendiente', 'pendiente entrega')
                 ORDER BY s.id DESC
                 LIMIT ?
             ";
@@ -430,14 +559,43 @@ class InventarioLookupService
                 e.estado_nombre AS estado_impresora
             FROM dispositivos_zebra z
             LEFT JOIN estado e ON z.estado_impresora_id = e.id
-            WHERE LOWER(TRIM(COALESCE(e.estado_nombre, ''))) = 'disponible'
+            WHERE LOWER(TRIM(COALESCE(e.estado_nombre, ''))) IN ('disponible', 'entrega pendiente', 'pendiente entrega')
             ORDER BY z.id DESC
             LIMIT ?
         ";
     }
 
-    private function buildLookupSql(string $source): string
+    private function buildLookupSql(string $source, mysqli $conn): string
     {
+        $table = $source === 'zebra' ? 'dispositivos_zebra' : 'dispositivos_sesdii';
+        $alias = $source === 'zebra' ? 'z' : 's';
+
+        $fechaAsignExpr = $this->optionalDateSelectExpr(
+            $this->firstExistingColumn($conn, $table, ['fecha_asignacion', 'fecha_entrega_eda', 'fecha_entrega']),
+            'fecha_asignacion',
+            $alias
+        );
+        $placaExpr = $this->optionalTextSelectExpr(
+            $this->firstExistingColumn($conn, $table, ['placa_nueva', 'placa_vieja', 'placa']),
+            'placa_agente',
+            $alias
+        );
+        $nombreExpr = $this->optionalTextSelectExpr(
+            $this->firstExistingColumn($conn, $table, ['nombre_agente']),
+            'agente_nombre',
+            $alias
+        );
+        $cedulaExpr = $this->optionalTextSelectExpr(
+            $this->firstExistingColumn($conn, $table, ['cedula', 'documento', 'cc']),
+            'cedula_agente',
+            $alias
+        );
+        $telefonoExpr = $this->optionalTextSelectExpr(
+            $this->firstExistingColumn($conn, $table, ['telefono', 'celular', 'numero_celular']),
+            'celular_agente',
+            $alias
+        );
+
         if ($source === 'zebra') {
             return "
                 SELECT
@@ -448,9 +606,19 @@ class InventarioLookupService
                         NULLIF(TRIM(z.linea_movistar), '')
                     ) AS numero_simcard,
                     z.modelo,
-                    e.estado_nombre AS estado_eda
+                    $fechaAsignExpr,
+                    $placaExpr,
+                    $nombreExpr,
+                    $cedulaExpr,
+                    $telefonoExpr,
+                    z.codigo_impresora,
+                    z.serial_impresora,
+                    z.modelo_impresora,
+                    e.estado_nombre AS estado_eda,
+                    ei.estado_nombre AS estado_impresora
                 FROM dispositivos_zebra z
                 LEFT JOIN estado e ON z.estado_eda_id = e.id
+                LEFT JOIN estado ei ON z.estado_impresora_id = ei.id
                 WHERE REPLACE(UPPER(TRIM(z.cod_eda)), ' ', '') = ?
                 ORDER BY z.id DESC
                 LIMIT 1
@@ -466,9 +634,19 @@ class InventarioLookupService
                     NULLIF(TRIM(s.serial_sim), '')
                 ) AS numero_simcard,
                 s.modelo,
-                e.estado_nombre AS estado_eda
+                $fechaAsignExpr,
+                $placaExpr,
+                $nombreExpr,
+                $cedulaExpr,
+                $telefonoExpr,
+                s.codigo_impresora,
+                s.serial_impresora,
+                s.modelo_impresora,
+                e.estado_nombre AS estado_eda,
+                ei.estado_nombre AS estado_impresora
             FROM dispositivos_sesdii s
             LEFT JOIN estado e ON s.estado_eda_id = e.id
+            LEFT JOIN estado ei ON s.estado_impresora_id = ei.id
             WHERE REPLACE(UPPER(TRIM(s.cod_eda)), ' ', '') = ?
             ORDER BY s.id DESC
             LIMIT 1
@@ -478,7 +656,7 @@ class InventarioLookupService
     private function isEstadoDisponible(string $estado): bool
     {
         $normalized = function_exists('mb_strtolower') ? mb_strtolower(trim($estado)) : strtolower(trim($estado));
-        return $normalized === 'disponible';
+        return in_array($normalized, ['disponible', 'entrega pendiente', 'pendiente entrega'], true);
     }
 
     private function normalizeInventorySource(?string $source): ?string

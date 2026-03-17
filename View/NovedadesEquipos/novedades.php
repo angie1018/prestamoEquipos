@@ -20,6 +20,12 @@ $monthLabels = [
     '11' => 'Noviembre',
     '12' => 'Diciembre',
 ];
+
+$generatedFileParam = trim((string)($_GET['file'] ?? ''));
+$generatedFileLabel = trim((string)($_GET['label'] ?? ''));
+if ($generatedFileLabel === '' && $generatedFileParam !== '') {
+    $generatedFileLabel = basename(str_replace('\\', '/', $generatedFileParam));
+}
 ?>
 
 <section class="card">
@@ -69,12 +75,12 @@ $monthLabels = [
         </button>
     </form>
 
-    <?php if (isset($_GET['ok']) && ($_GET['ok'] === '1') && !empty($_GET['file'])): ?>
+    <?php if (isset($_GET['ok']) && ($_GET['ok'] === '1') && $generatedFileParam !== ''): ?>
         <p class="flash-success">
             Novedad registrada correctamente en:
-            <a class="pdf-link" href="format/output/<?= htmlspecialchars((string)$_GET['file'], ENT_QUOTES, 'UTF-8') ?>" target="_blank" rel="noopener">
+            <a class="pdf-link" href="<?= htmlspecialchars($generatedFileParam, ENT_QUOTES, 'UTF-8') ?>" target="_blank" rel="noopener">
                 <img src="assets/img/GCA.png" alt="" class="pdf-link-icon" aria-hidden="true">
-                <?= htmlspecialchars((string)$_GET['file'], ENT_QUOTES, 'UTF-8') ?>
+                <?= htmlspecialchars($generatedFileLabel, ENT_QUOTES, 'UTF-8') ?>
             </a>
         </p>
     <?php endif; ?>
@@ -108,6 +114,7 @@ $monthLabels = [
         <p id="novedades_limit_msg" class="flash-success" style="display:none;"></p>
 
         <h3>Agregar Novedad</h3>
+        <p class="capacitacion-help">Solo se permite una novedad por registro.</p>
         <div id="novedades_container" class="novedades-grid">
             <?php foreach ($novedades as $idx => $novedad): ?>
                 <div class="novedad-item" data-novedad-index="<?= (int)$idx ?>">
@@ -122,6 +129,7 @@ $monthLabels = [
                             <p>Firma del asignado</p>
                             <canvas id="novedad_firma_<?= (int)$idx ?>" class="signature-canvas signature-canvas-sm" width="280" height="86"></canvas>
                             <input type="hidden" name="novedades[<?= (int)$idx ?>][firma]" id="novedad_firma_<?= (int)$idx ?>_data" value="<?= htmlspecialchars((string)$novedad['firma'], ENT_QUOTES, 'UTF-8') ?>">
+                            <button type="button" class="secondary-btn" data-sign-open="novedad_firma_<?= (int)$idx ?>">Firmar en zoom</button>
                             <button type="button" class="secondary-btn" data-clear="novedad_firma_<?= (int)$idx ?>">Limpiar</button>
                         </div>
                     </div>
@@ -129,97 +137,213 @@ $monthLabels = [
             <?php endforeach; ?>
         </div>
 
-        <button type="button" class="secondary-btn" id="add_novedad_btn">+ Agregar fila de novedad</button>
         <button type="submit">Guardar novedad</button>
     </form>
+
+    <div id="signature_modal" class="signature-modal" hidden>
+        <div class="signature-modal-backdrop"></div>
+        <div class="signature-modal-content" role="dialog" aria-modal="true" aria-labelledby="signature_modal_title">
+            <h3 id="signature_modal_title">Firma</h3>
+            <canvas id="signature_modal_canvas" class="signature-modal-canvas" width="900" height="320"></canvas>
+            <div class="signature-modal-actions">
+                <button type="button" class="secondary-btn" id="signature_modal_close">Cerrar zoom</button>
+                <button type="button" class="secondary-btn" id="signature_modal_clear">Limpiar</button>
+                <button type="button" id="signature_modal_confirm">Confirmar firma</button>
+            </div>
+        </div>
+    </div>
 </section>
 
 <script>
 (function () {
+    const modal = document.getElementById('signature_modal');
+    const modalCanvas = document.getElementById('signature_modal_canvas');
+    const modalTitle = document.getElementById('signature_modal_title');
+    const modalCloseBtn = document.getElementById('signature_modal_close');
+    const modalClearBtn = document.getElementById('signature_modal_clear');
+    const modalConfirmBtn = document.getElementById('signature_modal_confirm');
+    const modalCtx = modalCanvas ? modalCanvas.getContext('2d') : null;
+    const signatureLocked = {};
+    let activeSignatureId = '';
+    let modalDrawing = false;
+
+    function drawDataUrlOnCanvas(canvas, dataUrl) {
+        if (!canvas || !dataUrl) return;
+        const ctx = canvas.getContext('2d');
+        if (!ctx) return;
+        const image = new Image();
+        image.onload = function () {
+            ctx.clearRect(0, 0, canvas.width, canvas.height);
+            ctx.drawImage(image, 0, 0, canvas.width, canvas.height);
+        };
+        image.src = dataUrl;
+    }
+
+    function lockSignature(signatureId) {
+        signatureLocked[signatureId] = true;
+        const canvas = document.getElementById(signatureId);
+        const openBtn = document.querySelector('[data-sign-open="' + signatureId + '"]');
+        const clearBtn = document.querySelector('[data-clear="' + signatureId + '"]');
+        if (canvas) {
+            canvas.classList.add('signature-canvas-locked');
+            canvas.title = 'Firma bloqueada';
+        }
+        if (openBtn) {
+            openBtn.disabled = true;
+            openBtn.style.display = 'none';
+        }
+        if (clearBtn) {
+            clearBtn.disabled = true;
+            clearBtn.style.display = 'none';
+        }
+    }
+
+    function openSignatureModal(signatureId) {
+        if (signatureLocked[signatureId] === true) return;
+        if (!modal || !modalCanvas || !modalCtx || !signatureId) return;
+        const hidden = document.getElementById(signatureId + '_data');
+        const miniCanvas = document.getElementById(signatureId);
+        if (!hidden || !miniCanvas) return;
+
+        activeSignatureId = signatureId;
+        modalTitle.textContent = 'Firma del asignado';
+        modalCtx.clearRect(0, 0, modalCanvas.width, modalCanvas.height);
+        if (hidden.value) {
+            drawDataUrlOnCanvas(modalCanvas, hidden.value);
+        }
+
+        modal.hidden = false;
+        modal.style.display = 'flex';
+    }
+
+    function closeSignatureModal() {
+        if (!modal) return;
+        modal.hidden = true;
+        modal.style.display = 'none';
+        activeSignatureId = '';
+    }
+
+    function getModalPos(e) {
+        const rect = modalCanvas.getBoundingClientRect();
+        const touch = e.touches ? e.touches[0] : null;
+        const clientX = touch ? touch.clientX : e.clientX;
+        const clientY = touch ? touch.clientY : e.clientY;
+        return { x: clientX - rect.left, y: clientY - rect.top };
+    }
+
+    function startModalDraw(e) {
+        if (!modalCtx) return;
+        modalDrawing = true;
+        const p = getModalPos(e);
+        modalCtx.beginPath();
+        modalCtx.moveTo(p.x, p.y);
+        e.preventDefault();
+    }
+
+    function moveModalDraw(e) {
+        if (!modalCtx || !modalDrawing) return;
+        const p = getModalPos(e);
+        modalCtx.lineWidth = 2;
+        modalCtx.lineCap = 'round';
+        modalCtx.strokeStyle = '#1c2430';
+        modalCtx.lineTo(p.x, p.y);
+        modalCtx.stroke();
+        e.preventDefault();
+    }
+
+    function stopModalDraw() {
+        modalDrawing = false;
+    }
+
+    if (modalCanvas) {
+        modalCanvas.addEventListener('mousedown', startModalDraw);
+        modalCanvas.addEventListener('mousemove', moveModalDraw);
+        window.addEventListener('mouseup', stopModalDraw);
+
+        modalCanvas.addEventListener('touchstart', startModalDraw, { passive: false });
+        modalCanvas.addEventListener('touchmove', moveModalDraw, { passive: false });
+        modalCanvas.addEventListener('touchend', stopModalDraw);
+    }
+
+    if (modalCloseBtn) {
+        modalCloseBtn.addEventListener('click', closeSignatureModal);
+    }
+    if (modalClearBtn) {
+        modalClearBtn.addEventListener('click', function () {
+            if (!modalCtx || !modalCanvas) return;
+            modalCtx.clearRect(0, 0, modalCanvas.width, modalCanvas.height);
+        });
+    }
+    if (modalConfirmBtn) {
+        modalConfirmBtn.addEventListener('click', function () {
+            if (!activeSignatureId || !modalCanvas) {
+                closeSignatureModal();
+                return;
+            }
+            const hidden = document.getElementById(activeSignatureId + '_data');
+            const miniCanvas = document.getElementById(activeSignatureId);
+            if (hidden && miniCanvas) {
+                const dataUrl = modalCanvas.toDataURL('image/png');
+                hidden.value = dataUrl;
+                drawDataUrlOnCanvas(miniCanvas, dataUrl);
+                lockSignature(activeSignatureId);
+            }
+            closeSignatureModal();
+        });
+    }
+
+    if (modal) {
+        modal.addEventListener('click', function (e) {
+            if (e.target && e.target.classList && e.target.classList.contains('signature-modal-backdrop')) {
+                closeSignatureModal();
+            }
+        });
+    }
+
+    document.addEventListener('click', function (e) {
+        const target = e.target;
+        if (!(target instanceof HTMLElement)) return;
+
+        const signatureId = target.getAttribute('data-sign-open');
+        if (signatureId) {
+            openSignatureModal(signatureId);
+            return;
+        }
+
+        const clearId = target.getAttribute('data-clear');
+        if (!clearId || signatureLocked[clearId] === true) return;
+        const canvas = document.getElementById(clearId);
+        const hidden = document.getElementById(clearId + '_data');
+        if (!canvas || !hidden) return;
+        const ctx = canvas.getContext('2d');
+        if (!ctx) return;
+        ctx.clearRect(0, 0, canvas.width, canvas.height);
+        hidden.value = '';
+    });
+
     function initSignature(canvasId) {
         const canvas = document.getElementById(canvasId);
         const hidden = document.getElementById(canvasId + '_data');
         if (!canvas || !hidden) return;
 
-        const ctx = canvas.getContext('2d');
-        let drawing = false;
+        canvas.style.cursor = 'pointer';
+        canvas.title = 'Haz clic para firmar en zoom';
 
-        function pos(e) {
-            const rect = canvas.getBoundingClientRect();
-            const touch = e.touches ? e.touches[0] : null;
-            const clientX = touch ? touch.clientX : e.clientX;
-            const clientY = touch ? touch.clientY : e.clientY;
-            return { x: clientX - rect.left, y: clientY - rect.top };
-        }
-
-        function start(e) {
-            drawing = true;
-            const p = pos(e);
-            ctx.beginPath();
-            ctx.moveTo(p.x, p.y);
+        const openFromCanvas = function (e) {
             e.preventDefault();
+            openSignatureModal(canvasId);
+        };
+        canvas.addEventListener('click', openFromCanvas);
+        canvas.addEventListener('touchstart', openFromCanvas, { passive: false });
+
+        if (hidden.value) {
+            drawDataUrlOnCanvas(canvas, hidden.value);
         }
-
-        function move(e) {
-            if (!drawing) return;
-            const p = pos(e);
-            ctx.lineWidth = 2;
-            ctx.lineCap = 'round';
-            ctx.strokeStyle = '#1c2430';
-            ctx.lineTo(p.x, p.y);
-            ctx.stroke();
-            hidden.value = canvas.toDataURL('image/png');
-            e.preventDefault();
-        }
-
-        function stop() {
-            if (!drawing) return;
-            drawing = false;
-            hidden.value = canvas.toDataURL('image/png');
-        }
-
-        canvas.addEventListener('mousedown', start);
-        canvas.addEventListener('mousemove', move);
-        window.addEventListener('mouseup', stop);
-
-        canvas.addEventListener('touchstart', start, { passive: false });
-        canvas.addEventListener('touchmove', move, { passive: false });
-        canvas.addEventListener('touchend', stop);
-
-        const clearBtn = document.querySelector('[data-clear="' + canvasId + '"]');
-        if (clearBtn) {
-            clearBtn.addEventListener('click', function () {
-                ctx.clearRect(0, 0, canvas.width, canvas.height);
-                hidden.value = '';
-            });
-        }
-    }
-
-    function createNovedadRow(index) {
-        const wrap = document.createElement('div');
-        wrap.className = 'novedad-item';
-        wrap.setAttribute('data-novedad-index', String(index));
-        wrap.innerHTML = ''
-            + '<div class="form-grid cols-1">'
-            + '  <label>Novedad'
-            + '    <input type="text" name="novedades[' + index + '][detalle]" placeholder="Ej: Bateria con desgaste">'
-            + '  </label>'
-            + '</div>'
-            + '<div class="novedad-signature-row">'
-            + '  <div class="novedad-signature-box">'
-            + '    <p>Firma del asignado</p>'
-            + '    <canvas id="novedad_firma_' + index + '" class="signature-canvas signature-canvas-sm" width="280" height="86"></canvas>'
-            + '    <input type="hidden" name="novedades[' + index + '][firma]" id="novedad_firma_' + index + '_data" value="">'
-            + '    <button type="button" class="secondary-btn" data-clear="novedad_firma_' + index + '">Limpiar</button>'
-            + '  </div>'
-            + '</div>';
-        return wrap;
     }
 
     initSignature('novedad_firma_0');
 
     const novedadesContainer = document.getElementById('novedades_container');
-    const addBtn = document.getElementById('add_novedad_btn');
     const actaSelect = document.getElementById('novedades_acta_id');
     const limitMsg = document.getElementById('novedades_limit_msg');
     const form = document.querySelector('form.data-form');
@@ -239,28 +363,23 @@ $monthLabels = [
         const remaining = getRemainingSlots();
         if (!actaSelect || !actaSelect.value) {
             limitMsg.style.display = 'none';
-            if (addBtn) addBtn.disabled = false;
             return;
         }
         limitMsg.style.display = 'block';
         limitMsg.textContent = 'Filas disponibles para novedades: ' + remaining + ' de ' + MAX_NOVEDADES;
         limitMsg.className = remaining === 0 ? 'flash-error' : 'flash-success';
-        if (addBtn) addBtn.disabled = remaining === 0;
+        const detalle = form ? form.querySelector('input[name="novedades[0][detalle]"]') : null;
+        const signBtn = form ? form.querySelector('[data-sign-open="novedad_firma_0"]') : null;
+        const clearBtn = form ? form.querySelector('[data-clear="novedad_firma_0"]') : null;
+        const submitBtn = form ? form.querySelector('button[type="submit"]') : null;
+        const disabledByLimit = remaining === 0;
+        if (detalle) detalle.disabled = disabledByLimit;
+        if (signBtn) signBtn.disabled = disabledByLimit;
+        if (clearBtn) clearBtn.disabled = disabledByLimit;
+        if (submitBtn) submitBtn.disabled = disabledByLimit;
     }
 
-    if (novedadesContainer && addBtn && form) {
-        let nextIndex = novedadesContainer.querySelectorAll('.novedad-item').length;
-        addBtn.addEventListener('click', function () {
-            if (getRemainingSlots() <= 0) {
-                alert('Esta acta ya tiene 5 novedades. No puedes agregar mas.');
-                return;
-            }
-            const row = createNovedadRow(nextIndex);
-            novedadesContainer.appendChild(row);
-            initSignature('novedad_firma_' + nextIndex);
-            nextIndex += 1;
-        });
-
+    if (novedadesContainer && form) {
         form.addEventListener('submit', function (e) {
             const detalleInputs = Array.from(form.querySelectorAll('input[name*="[detalle]"]'));
             const filledNow = detalleInputs.filter(function (input) {
@@ -268,7 +387,18 @@ $monthLabels = [
             }).length;
             if (filledNow === 0) {
                 e.preventDefault();
-                alert('Debes diligenciar al menos una novedad.');
+                alert('Debes diligenciar una novedad.');
+                return;
+            }
+            if (filledNow > 1) {
+                e.preventDefault();
+                alert('Solo se permite una novedad por registro.');
+                return;
+            }
+            const firma = form.querySelector('input[name="novedades[0][firma]"]');
+            if (!firma || String(firma.value || '').trim() === '') {
+                e.preventDefault();
+                alert('La firma del asignado es obligatoria.');
                 return;
             }
             if (filledNow > getRemainingSlots()) {

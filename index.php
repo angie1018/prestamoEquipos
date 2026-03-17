@@ -10,6 +10,9 @@ use function PrestamoEquipos\loadPdfLibraries;
 
 $allowedViews = [
     'asignacion'  => __DIR__ . '/View/PrestamoEquipos/asignacion.php',
+    'digitalizacion' => __DIR__ . '/View/DigitalizacionActa/digitalizacion.php',
+    'copias'      => __DIR__ . '/View/CopiasActa/copias.php',
+    'capacitacion' => __DIR__ . '/View/Capacitacion/capacitacion.php',
     'devolucion'  => __DIR__ . '/View/DevolucionEquipos/devolucion.php',
     'novedades'   => __DIR__ . '/View/NovedadesEquipos/novedades.php',
     'pdfs'        => __DIR__ . '/View/Reportes/pdfs.php',
@@ -27,6 +30,135 @@ function isEstadoProduccion(string $estado): bool
     $normalized = function_exists('mb_strtolower') ? mb_strtolower(trim($estado)) : strtolower(trim($estado));
     $normalized = str_replace('ó', 'o', $normalized);
     return str_contains($normalized, 'produccion');
+}
+
+function isEstadoPendienteEntrega(string $estado): bool
+{
+    $normalized = function_exists('mb_strtolower') ? mb_strtolower(trim($estado)) : strtolower(trim($estado));
+    return in_array($normalized, ['entrega pendiente', 'pendiente entrega'], true);
+}
+
+function hasInventoryDate(string $value): bool
+{
+    $normalized = trim($value);
+    if ($normalized === '') {
+        return false;
+    }
+
+    return !in_array($normalized, ['0000-00-00', '0000-00-00 00:00:00'], true);
+}
+
+function projectRelativePath(string $absoluteOrRelativePath): string
+{
+    $normalized = str_replace('\\', '/', trim($absoluteOrRelativePath));
+    $projectRoot = str_replace('\\', '/', __DIR__);
+
+    if (str_starts_with($normalized, $projectRoot)) {
+        $normalized = substr($normalized, strlen($projectRoot));
+    }
+
+    return ltrim($normalized, '/');
+}
+
+function buildPublicFileUrl(string $relativePath): string
+{
+    $clean = projectRelativePath($relativePath);
+    if ($clean === '') {
+        return '';
+    }
+
+    $segments = array_values(array_filter(explode('/', $clean), static fn(string $segment): bool => $segment !== ''));
+    if (count($segments) === 0) {
+        return '';
+    }
+
+    return implode('/', array_map('rawurlencode', $segments));
+}
+
+function inferSourceFromCodigoEda(string $codigoEda): string
+{
+    $normalized = normalizeDeviceCode($codigoEda);
+    if (preg_match('/-A$/', $normalized) === 1) {
+        return 'sesdii';
+    }
+    if (preg_match('/-Z$/', $normalized) === 1) {
+        return 'zebra';
+    }
+    return 'sin-fuente';
+}
+
+function archiveReturnedPdf(string $absolutePath): string
+{
+    $currentRelative = projectRelativePath($absolutePath);
+    if ($currentRelative === '') {
+        throw new RuntimeException('No fue posible resolver la ruta del PDF para archivarlo como devuelto.');
+    }
+
+    $normalizedRelative = str_replace('\\', '/', $currentRelative);
+    $productionPrefix = 'format/output/producción/';
+    if (str_starts_with($normalizedRelative, $productionPrefix)) {
+        $tail = ltrim(substr($normalizedRelative, strlen($productionPrefix)), '/');
+        $targetRelative = 'format/output/devueltos/' . $tail;
+    } else {
+        $targetRelative = 'format/output/devueltos/' . basename($normalizedRelative);
+    }
+
+    $targetRelative = str_replace('\\', '/', $targetRelative);
+    $targetAbsolute = __DIR__ . '/' . ltrim($targetRelative, '/');
+    $targetDir = dirname($targetAbsolute);
+    if (!is_dir($targetDir) && !mkdir($targetDir, 0777, true) && !is_dir($targetDir)) {
+        throw new RuntimeException('No fue posible crear la carpeta de devueltos para archivar el PDF.');
+    }
+
+    if (str_replace('\\', '/', $absolutePath) === str_replace('\\', '/', $targetAbsolute)) {
+        return $targetAbsolute;
+    }
+
+    if (file_exists($targetAbsolute)) {
+        $info = pathinfo($targetAbsolute);
+        $dir = $info['dirname'] ?? $targetDir;
+        $name = $info['filename'] ?? 'acta_devuelta';
+        $ext = isset($info['extension']) ? ('.' . $info['extension']) : '';
+        $targetAbsolute = $dir . '/' . $name . '_' . date('Ymd_His') . $ext;
+    }
+
+    if (!@rename($absolutePath, $targetAbsolute)) {
+        if (!@copy($absolutePath, $targetAbsolute) || !@unlink($absolutePath)) {
+            throw new RuntimeException('No fue posible mover el PDF a la carpeta de devueltos.');
+        }
+    }
+
+    return $targetAbsolute;
+}
+
+function reconcileReturnedProductionPdfs(ActaRegistry $registry): void
+{
+    foreach ($registry->search('') as $acta) {
+        if (!is_array($acta)) {
+            continue;
+        }
+
+        if (trim((string)($acta['estado'] ?? '')) !== 'devuelto') {
+            continue;
+        }
+
+        $pdf = trim((string)($acta['pdf'] ?? ''));
+        if ($pdf === '' || !str_starts_with(str_replace('\\', '/', $pdf), 'format/output/producción/')) {
+            continue;
+        }
+
+        $absolute = __DIR__ . '/' . ltrim($pdf, '/');
+        if (!file_exists($absolute)) {
+            continue;
+        }
+
+        try {
+            $archivedAbsolute = archiveReturnedPdf($absolute);
+            $registry->updatePdfPath((string)($acta['id'] ?? ''), projectRelativePath($archivedAbsolute));
+        } catch (Throwable $ignored) {
+            // keep request running even if one file cannot be archived
+        }
+    }
 }
 
 function buildPendingAssignmentIndex(ActaRegistry $registry): array
@@ -140,7 +272,7 @@ if ($apiAction === 'equipo_por_codigo') {
             echo json_encode([
                 'ok' => true,
                 'found' => false,
-                'message' => 'No se encontro un equipo para el codigo indicado.',
+                'message' => '0 resultados.',
             ], JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
             exit;
         }
@@ -156,6 +288,65 @@ if ($apiAction === 'equipo_por_codigo') {
             $equipo['disponible'] = false;
             $equipo['pendiente_cambios_inventario'] = true;
             $equipo['mensaje_disponibilidad'] = 'Pendiente cambios en el inventario';
+        }
+
+        $latestActa = null;
+        foreach ($registry->search($codigoEda) as $actaItem) {
+            if (!is_array($actaItem)) {
+                continue;
+            }
+            $sameCode = normalizeDeviceCode((string)($actaItem['codigo_eda'] ?? '')) === $equipoCode;
+            if ($sameCode) {
+                $latestActa = $actaItem;
+                break;
+            }
+        }
+
+        $equipo['placa_agente'] = trim((string)($equipo['placa_agente'] ?? ''));
+        $equipo['agente_nombre'] = trim((string)($equipo['agente_nombre'] ?? ''));
+        $equipo['nombres_agente'] = trim((string)($equipo['nombres_agente'] ?? ''));
+        $equipo['apellidos_agente'] = trim((string)($equipo['apellidos_agente'] ?? ''));
+        $equipo['cedula_agente'] = trim((string)($equipo['cedula_agente'] ?? ''));
+        $equipo['celular_agente'] = trim((string)($equipo['celular_agente'] ?? ''));
+        $equipo['empresa_unidad_agente'] = trim((string)($equipo['empresa_unidad_agente'] ?? ''));
+        $equipo['direccion_agente'] = trim((string)($equipo['direccion_agente'] ?? ''));
+        $equipo['fecha_asignacion'] = trim((string)($equipo['fecha_asignacion'] ?? ''));
+
+        if (is_array($latestActa)) {
+            if ($equipo['placa_agente'] === '') {
+                $equipo['placa_agente'] = trim((string)($latestActa['placa'] ?? ''));
+            }
+
+            if ($equipo['agente_nombre'] === '') {
+                $equipo['agente_nombre'] = trim((string)($latestActa['agente'] ?? ''));
+            }
+
+            if ($equipo['nombres_agente'] === '') {
+                $equipo['nombres_agente'] = trim((string)($latestActa['nombres'] ?? ''));
+            }
+            if ($equipo['apellidos_agente'] === '') {
+                $equipo['apellidos_agente'] = trim((string)($latestActa['apellidos'] ?? ''));
+            }
+            if ($equipo['cedula_agente'] === '') {
+                $equipo['cedula_agente'] = trim((string)($latestActa['cedula'] ?? ''));
+            }
+            if ($equipo['celular_agente'] === '') {
+                $equipo['celular_agente'] = trim((string)($latestActa['celular'] ?? ''));
+            }
+            if ($equipo['empresa_unidad_agente'] === '') {
+                $equipo['empresa_unidad_agente'] = trim((string)($latestActa['empresa_unidad'] ?? 'Secretaría de Movilidad'));
+            }
+            if ($equipo['direccion_agente'] === '') {
+                $equipo['direccion_agente'] = trim((string)($latestActa['direccion'] ?? ''));
+            }
+
+            if ($equipo['fecha_asignacion'] === '') {
+                $createdAt = trim((string)($latestActa['created_at'] ?? ''));
+                $ts = $createdAt !== '' ? strtotime($createdAt) : false;
+                if ($ts !== false) {
+                    $equipo['fecha_asignacion'] = date('Y-m-d', $ts);
+                }
+            }
         }
 
         echo json_encode([
@@ -254,6 +445,7 @@ if ($apiAction === 'equipos_disponibles') {
         $registry = new ActaRegistry();
         $pendingIndex = buildPendingAssignmentIndex($registry);
         $filteredItems = [];
+        $pendingEntregaItems = [];
         $pendingInventorySyncCount = 0;
 
         foreach ($items as $item) {
@@ -272,13 +464,36 @@ if ($apiAction === 'equipos_disponibles') {
                 continue;
             }
 
+            if (isEstadoPendienteEntrega((string)($item['estado_eda'] ?? ''))) {
+                $codigoImpresoraAsociada = trim((string)($item['codigo_impresora_asociada'] ?? ''));
+                $estadoImpresoraAsociada = (string)($item['estado_impresora_asociada'] ?? '');
+                $hasFechaCapEda = hasInventoryDate((string)($item['fecha_capacitacion_eda'] ?? ''));
+                $hasFechaEntEda = hasInventoryDate((string)($item['fecha_entrega_eda'] ?? ''));
+                $hasFechaCapImp = hasInventoryDate((string)($item['fecha_capacitacion_impresora'] ?? ''));
+                $hasFechaEntImp = hasInventoryDate((string)($item['fecha_entrega_impresora'] ?? ''));
+
+                if (
+                    $codigoImpresoraAsociada !== ''
+                    && isEstadoPendienteEntrega($estadoImpresoraAsociada)
+                    && !$hasFechaCapEda
+                    && !$hasFechaEntEda
+                    && !$hasFechaCapImp
+                    && !$hasFechaEntImp
+                ) {
+                    $pendingEntregaItems[] = $item;
+                }
+                continue;
+            }
+
             $filteredItems[] = $item;
         }
 
         echo json_encode([
             'ok' => true,
             'items' => $filteredItems,
+            'pending_entrega_items' => $pendingEntregaItems,
             'count' => count($filteredItems),
+            'pending_entrega_count' => count($pendingEntregaItems),
             'pending_inventory_sync_count' => $pendingInventorySyncCount,
             'pending_message' => $pendingInventorySyncCount > 0 ? 'Pendiente cambios en el inventario' : '',
         ], JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
@@ -314,6 +529,7 @@ if ($apiAction === 'impresoras_disponibles') {
         $registry = new ActaRegistry();
         $pendingIndex = buildPendingAssignmentIndex($registry);
         $filteredItems = [];
+        $pendingEntregaItems = [];
         $pendingInventorySyncCount = 0;
 
         foreach ($items as $item) {
@@ -332,13 +548,20 @@ if ($apiAction === 'impresoras_disponibles') {
                 continue;
             }
 
+            if (isEstadoPendienteEntrega((string)($item['estado_impresora'] ?? ''))) {
+                $pendingEntregaItems[] = $item;
+                continue;
+            }
+
             $filteredItems[] = $item;
         }
 
         echo json_encode([
             'ok' => true,
             'items' => $filteredItems,
+            'pending_entrega_items' => $pendingEntregaItems,
             'count' => count($filteredItems),
+            'pending_entrega_count' => count($pendingEntregaItems),
             'pending_inventory_sync_count' => $pendingInventorySyncCount,
             'pending_message' => $pendingInventorySyncCount > 0 ? 'Pendiente cambios en el inventario' : '',
         ], JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
@@ -387,6 +610,7 @@ $groupedActaResults = [];
 
 if (loadPdfLibraries()) {
     $registry = new ActaRegistry();
+    reconcileReturnedProductionPdfs($registry);
     $activeView = (string)($_GET['view'] ?? '');
     $searchResults = $registry->search($actaSearchQuery);
     foreach ($searchResults as $acta) {
@@ -423,7 +647,10 @@ if (loadPdfLibraries()) {
     };
 
     if ($activeView === 'devolucion') {
-        $actaResults = array_values(array_filter($searchResults, $matchesYear));
+        $actaResults = array_values(array_filter(
+            $searchResults,
+            static fn(array $acta): bool => (($acta['estado'] ?? '') === 'prestado') && $matchesYear($acta)
+        ));
     } elseif ($activeView === 'novedades') {
         $service = new PdfFormService();
         $actaResults = array_values(array_filter(
@@ -445,6 +672,14 @@ if (loadPdfLibraries()) {
         $actaResults = array_values(array_filter(
             $searchResults,
             static fn(array $acta): bool => $matchesYear($acta) && $matchesMonth($acta)
+        ));
+    } elseif ($activeView === 'copias') {
+        $actaResults = array_values(array_filter(
+            $searchResults,
+            static fn(array $acta): bool => (($acta['estado'] ?? '') === 'prestado')
+                && !((bool)($acta['es_copia'] ?? false))
+                && $matchesYear($acta)
+                && $matchesMonth($acta)
         ));
     }
 
@@ -476,6 +711,9 @@ try {
 if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     $formType = (string)($_POST['form_type'] ?? '');
     $viewFromForm = match ($formType) {
+        'digitalizacion_acta' => 'digitalizacion',
+        'copia_acta' => 'copias',
+        'capacitacion_manual' => 'capacitacion',
         'devolucion' => 'devolucion',
         'novedades' => 'novedades',
         default => 'asignacion',
@@ -527,7 +765,108 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             }
 
             $filePath = $service->generateDevolucion($_POST, $absoluteActaPath);
-            $registry->markReturned((string)$acta['id']);
+            $archivedPath = archiveReturnedPdf($filePath);
+            $archivedRelative = projectRelativePath($archivedPath);
+            $registry->markReturned((string)$acta['id'], $archivedRelative);
+            $filePath = $archivedPath;
+        } elseif ($formType === 'copia_acta') {
+            $actaId      = trim((string)($_POST['acta_id'] ?? ''));
+            $motivoCopia = trim((string)($_POST['copia']['observacion'] ?? ''));
+
+            if ($actaId === '') {
+                throw new RuntimeException('Debes seleccionar un acta origen para generar la copia.');
+            }
+
+            $actaOrigen = $registry->findById($actaId);
+            if ($actaOrigen === null) {
+                throw new RuntimeException('No se encontro el acta origen seleccionada.');
+            }
+            if (trim((string)($actaOrigen['estado'] ?? '')) !== 'prestado') {
+                throw new RuntimeException('Solo puedes crear copias de actas actualmente asignadas.');
+            }
+
+            $sourcePdfRelative = trim((string)($actaOrigen['pdf'] ?? ''));
+            if ($sourcePdfRelative === '') {
+                throw new RuntimeException('El acta origen no tiene PDF asociado para generar copia.');
+            }
+            $sourcePdfAbsolute = __DIR__ . '/' . ltrim($sourcePdfRelative, '/');
+            if (!file_exists($sourcePdfAbsolute)) {
+                throw new RuntimeException('No se encontro el PDF origen en disco para generar la copia.');
+            }
+
+            // Validate devolucion data required to close the original
+            $devMovilPost     = (array)($_POST['devolucion_movil']     ?? []);
+            $devImpresoraPost = (array)($_POST['devolucion_impresora'] ?? []);
+            $firmasPost       = (array)($_POST['firmas']               ?? []);
+
+            $estadoMovil = trim((string)($devMovilPost['estado_devolucion'] ?? ''));
+            if ($estadoMovil === '') {
+                throw new RuntimeException('Debes seleccionar el estado de devolucion del dispositivo movil.');
+            }
+            if (!in_array($estadoMovil, ['Bueno', 'Malo'], true)) {
+                throw new RuntimeException('El estado de devolucion del dispositivo movil no es valido.');
+            }
+            $estadoImpresora = trim((string)($devImpresoraPost['estado_devolucion'] ?? ''));
+            if ($estadoImpresora === '') {
+                throw new RuntimeException('Debes seleccionar el estado de devolucion de la impresora.');
+            }
+            if (!in_array($estadoImpresora, ['Bueno', 'Malo'], true)) {
+                throw new RuntimeException('El estado de devolucion de la impresora no es valido.');
+            }
+            if (trim((string)($firmasPost['firma_recibe'] ?? '')) === '' || trim((string)($firmasPost['firma_entrega'] ?? '')) === '') {
+                throw new RuntimeException('Las dos firmas son obligatorias para cerrar el acta original.');
+            }
+
+            // Date/time for the copy PDF
+            $fechaDoc = trim((string)($actaOrigen['fecha_documento'] ?? ''));
+            $horaDoc  = trim((string)($actaOrigen['hora_documento']  ?? ''));
+            if ($fechaDoc === '' || $horaDoc === '') {
+                $createdAt = trim((string)($actaOrigen['created_at'] ?? ''));
+                $ts = $createdAt !== '' ? strtotime($createdAt) : false;
+                if ($ts !== false) {
+                    $fechaDoc = date('Y-m-d', $ts);
+                    $horaDoc  = date('H:i',   $ts);
+                } else {
+                    $fechaDoc = date('Y-m-d');
+                    $horaDoc  = '00:00';
+                }
+            }
+            $manualDate = false;
+
+            $codigoEda = (string)($actaOrigen['codigo_eda'] ?? '');
+            $fuente    = inferSourceFromCodigoEda($codigoEda);
+            $placa     = (string)($actaOrigen['placa']  ?? '');
+            $agente    = (string)($actaOrigen['agente'] ?? '');
+
+            // 1. Generate the new copy PDF (clean observations)
+            $outputPath   = $service->buildPrestamoCopyPath($codigoEda, $fuente, $placa, $agente);
+            $copyFilePath = $service->generatePrestamoCopyFromExisting($sourcePdfAbsolute, $outputPath, $fechaDoc, $horaDoc, $motivoCopia);
+
+            // 2. Register copy as the new active acta (estado: prestado)
+            $copyRelativePdf = projectRelativePath($copyFilePath);
+            $registry->registerCopyFromActa($actaOrigen, $copyRelativePdf, $motivoCopia, $fechaDoc, $horaDoc, $manualDate);
+
+            // 3. Close the original via devolucion
+            $devPost = [
+                'devolucion_movil'     => array_merge($devMovilPost, [
+                    'fecha' => date('Y-m-d'),
+                    'hora'  => date('H:i'),
+                ]),
+                'devolucion_impresora' => $devImpresoraPost,
+                'devolucion'           => ['observaciones' => 'Se cierra acta - continuacion en nueva copia sin novedad en el equipo'],
+                'check_movil'          => (array)($_POST['check_movil']     ?? []),
+                'check_impresora'      => (array)($_POST['check_impresora'] ?? []),
+                'firmas'               => $firmasPost,
+                'novedades'            => [],
+            ];
+            $devolucionFilePath = $service->generateDevolucion($devPost, $sourcePdfAbsolute);
+            $archivedOriginal   = archiveReturnedPdf($devolucionFilePath);
+            $archivedRelative   = projectRelativePath($archivedOriginal);
+            $registry->markReturned((string)$actaOrigen['id'], $archivedRelative);
+
+            // Open both PDFs: copy = primary tab, original devuelto = secondary tab
+            $extraPdfPaths[] = $archivedOriginal;
+            $filePath = $copyFilePath;
         } elseif ($formType === 'novedades') {
             $actaId = (string)($_POST['acta_id'] ?? '');
             $acta = $registry->findById($actaId);
@@ -543,13 +882,22 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 throw new RuntimeException('No se encontro el PDF del acta seleccionada.');
             }
 
-            $incomingNovedades = array_values(array_filter(
+            $filledNovedades = array_values(array_filter(
                 (array)($_POST['novedades'] ?? []),
                 static fn($row): bool => is_array($row) && trim((string)($row['detalle'] ?? '')) !== ''
             ));
-            if (count($incomingNovedades) === 0) {
-                throw new RuntimeException('Debes diligenciar al menos una novedad.');
+            if (count($filledNovedades) === 0) {
+                throw new RuntimeException('Debes diligenciar una novedad.');
             }
+            if (count($filledNovedades) > 1) {
+                throw new RuntimeException('Solo se permite una novedad por registro.');
+            }
+
+            $incomingNovedad = $filledNovedades[0];
+            if (trim((string)($incomingNovedad['firma'] ?? '')) === '') {
+                throw new RuntimeException('La firma del asignado es obligatoria para registrar la novedad.');
+            }
+            $incomingNovedades = [$incomingNovedad];
 
             $existingNovedades = array_values(array_filter(
                 is_array($acta['novedades'] ?? null) ? $acta['novedades'] : [],
@@ -573,6 +921,197 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 
             $registry->appendNovedades((string)$acta['id'], $incomingNovedades);
             $filePath = $service->appendNovedadesToPrestamoObservaciones($incomingNovedades, $absoluteActaPath, $usedRows);
+        } elseif ($formType === 'capacitacion_manual') {
+            $manualData = (array)($_POST['capacitacion_manual'] ?? []);
+            $firmasData = (array)($_POST['firmas'] ?? []);
+            $tipos = array_filter(
+                array_keys((array)($manualData['tipos'] ?? [])),
+                static fn(string $key): bool => in_array($key, ['gca', 'pst'], true)
+                    && trim((string)($manualData['tipos'][$key] ?? '')) === '1'
+            );
+
+            if (count($tipos) === 0) {
+                throw new RuntimeException('Debes seleccionar al menos un formato de capacitacion.');
+            }
+
+            if (trim((string)($manualData['cedula'] ?? '')) === '') {
+                throw new RuntimeException('La cedula es obligatoria para diligenciar la capacitacion.');
+            }
+
+            if (trim((string)($firmasData['firma_recibe'] ?? '')) === '' || trim((string)($firmasData['firma_entrega'] ?? '')) === '') {
+                throw new RuntimeException('Las dos firmas son obligatorias para diligenciar la capacitacion manual.');
+            }
+
+            $generatedPaths = $service->generateManualCapacitacionActas($_POST);
+            if (count($generatedPaths) === 0) {
+                throw new RuntimeException('No fue posible generar las actas de capacitacion seleccionadas.');
+            }
+
+            $filePath = array_shift($generatedPaths);
+            $extraPdfPaths = array_values($generatedPaths);
+        } elseif ($formType === 'digitalizacion_acta') {
+            $prestamoData = (array)($_POST['prestamo'] ?? []);
+            $impresoraData = (array)($_POST['impresora'] ?? []);
+            $firmasData = (array)($_POST['firmas'] ?? []);
+
+            $requiredPrestamo = [
+                'nombres' => 'Nombres',
+                'apellidos' => 'Apellidos',
+                'cedula' => 'C.C',
+                'celular' => 'Celular',
+                'codigo_eda' => 'Codigo EDA',
+                'modelo_equipo' => 'Modelo',
+                'numero_simcard' => 'Numero de Sim card',
+                'numero_serie' => 'Numero de serie (movil)',
+                'fecha' => 'Fecha de asignacion',
+                'hora' => 'Hora de asignacion',
+            ];
+
+            foreach ($requiredPrestamo as $field => $label) {
+                if (trim((string)($prestamoData[$field] ?? '')) === '') {
+                    throw new RuntimeException('El campo ' . $label . ' es obligatorio.');
+                }
+            }
+
+            $requiredImpresora = [
+                'codigo_impresora' => 'Codigo de impresora',
+                'modelo' => 'Modelo de impresora',
+                'numero_serie' => 'Numero de serie de impresora',
+            ];
+            foreach ($requiredImpresora as $field => $label) {
+                if (trim((string)($impresoraData[$field] ?? '')) === '') {
+                    throw new RuntimeException('El campo ' . $label . ' es obligatorio.');
+                }
+            }
+
+            if (trim((string)($_POST['digitalizacion']['confirmado'] ?? '0')) !== '1') {
+                throw new RuntimeException('Debes confirmar los datos consultados antes de generar el acta digitalizada.');
+            }
+            if (trim((string)($_POST['digitalizacion']['consultado'] ?? '0')) !== '1') {
+                throw new RuntimeException('Debes consultar primero el equipo para cargar los datos de digitalizacion.');
+            }
+
+            if (trim((string)($firmasData['firma_recibe'] ?? '')) === '' || trim((string)($firmasData['firma_entrega'] ?? '')) === '') {
+                throw new RuntimeException('Las dos firmas son obligatorias en digitalizacion.');
+            }
+
+            $codigoEda = trim((string)($prestamoData['codigo_eda'] ?? ''));
+            $lookupService = new InventarioLookupService();
+            $equipoInventario = $lookupService->buscarMovilPorCodigo($codigoEda);
+            if ($equipoInventario === null) {
+                throw new RuntimeException('No se encontro el equipo en inventario para el codigo EDA indicado.');
+            }
+
+            $fechaDocLookupRaw = trim((string)($equipoInventario['fecha_asignacion'] ?? ''));
+            $fechaDocLookup = '';
+            if ($fechaDocLookupRaw !== '') {
+                if (preg_match('/^\d{4}-\d{2}-\d{2}$/', $fechaDocLookupRaw) === 1) {
+                    $fechaDocLookup = $fechaDocLookupRaw;
+                } elseif (strtotime($fechaDocLookupRaw) !== false) {
+                    $fechaDocLookup = date('Y-m-d', strtotime($fechaDocLookupRaw));
+                }
+            }
+
+            $fechaDoc = $fechaDocLookup !== '' ? $fechaDocLookup : trim((string)($prestamoData['fecha'] ?? ''));
+            $horaDoc = trim((string)($prestamoData['hora'] ?? ''));
+            if (strtotime($fechaDoc) === false || preg_match('/^\d{2}:\d{2}$/', $horaDoc) !== 1) {
+                throw new RuntimeException('La fecha u hora de asignacion no tiene un formato valido.');
+            }
+
+            $estadoEda = trim((string)($equipoInventario['estado_eda'] ?? ''));
+            if (!isEstadoProduccion($estadoEda)) {
+                throw new RuntimeException('Solo se puede digitalizar cuando el dispositivo esta en produccion. Estado actual: ' . ($estadoEda !== '' ? $estadoEda : 'Sin estado') . '.');
+            }
+
+            $estadoImpresoraAsociada = trim((string)($equipoInventario['estado_impresora_asociada'] ?? ''));
+            if (!isEstadoProduccion($estadoImpresoraAsociada)) {
+                throw new RuntimeException('La impresora asociada no esta en produccion. Estado actual: ' . ($estadoImpresoraAsociada !== '' ? $estadoImpresoraAsociada : 'Sin estado') . '.');
+            }
+
+            foreach ($registry->search($codigoEda) as $existingActa) {
+                if (!is_array($existingActa)) {
+                    continue;
+                }
+                $sameCode = normalizeDeviceCode((string)($existingActa['codigo_eda'] ?? '')) === normalizeDeviceCode($codigoEda);
+                if ($sameCode && trim((string)($existingActa['estado'] ?? '')) === 'prestado') {
+                    throw new RuntimeException('Ya existe un acta digital activa para este equipo. Usa copias o novedades si necesitas actualizarla.');
+                }
+            }
+
+            $fuenteEda = trim((string)($equipoInventario['fuente'] ?? ''));
+            if ($fuenteEda === '') {
+                throw new RuntimeException('No fue posible determinar el tipo de inventario (Sesdii/Zebra) para la digitalizacion.');
+            }
+
+            $placaDoc = trim((string)($prestamoData['placa'] ?? ''));
+            if ($placaDoc === '') {
+                $placaDoc = trim((string)($equipoInventario['placa_agente'] ?? ''));
+            }
+            if ($placaDoc === '') {
+                foreach ($registry->search($codigoEda) as $actaRelacionada) {
+                    if (!is_array($actaRelacionada)) {
+                        continue;
+                    }
+                    $sameCode = normalizeDeviceCode((string)($actaRelacionada['codigo_eda'] ?? '')) === normalizeDeviceCode($codigoEda);
+                    if ($sameCode) {
+                        $placaDoc = trim((string)($actaRelacionada['placa'] ?? ''));
+                        if ($placaDoc !== '') {
+                            break;
+                        }
+                    }
+                }
+            }
+
+            $agenteNombre = trim(((string)$prestamoData['nombres']) . ' ' . ((string)$prestamoData['apellidos']));
+            $outputPath = $service->buildPrestamoPathByCode(
+                $codigoEda,
+                $fuenteEda,
+                $placaDoc,
+                $agenteNombre
+            );
+
+            $digitalPost = $_POST;
+            $digitalPost['prestamo']['codigo_eda'] = (string)($equipoInventario['codigo_eda'] ?? $codigoEda);
+            $digitalPost['prestamo']['placa'] = $placaDoc;
+            $digitalPost['prestamo']['empresa_unidad'] = trim((string)($prestamoData['empresa_unidad'] ?? '')) !== ''
+                ? trim((string)$prestamoData['empresa_unidad'])
+                : 'Tránsito';
+            $digitalPost['prestamo']['fecha'] = $fechaDoc;
+            $digitalPost['prestamo']['hora'] = $horaDoc;
+            $digitalPost['prestamo']['numero_serie'] = (string)($equipoInventario['numero_serie'] ?? ($prestamoData['numero_serie'] ?? ''));
+            $digitalPost['prestamo']['numero_simcard'] = (string)($equipoInventario['numero_simcard'] ?? ($prestamoData['numero_simcard'] ?? ''));
+            $digitalPost['prestamo']['modelo_equipo'] = (string)($equipoInventario['modelo_equipo'] ?? ($prestamoData['modelo_equipo'] ?? ''));
+
+            $filePath = $service->generatePrestamo($digitalPost, $outputPath);
+
+            $withCapacitacion = trim((string)(($_POST['capacitacion']['habilitada'] ?? '0'))) === '1';
+            if ($withCapacitacion) {
+                $extraPdfPaths = $service->generateCapacitacionActas($digitalPost, (string)$digitalPost['prestamo']['codigo_eda']);
+            }
+
+            $createdAtTs = strtotime($fechaDoc . ' ' . $horaDoc);
+            $createdAt = $createdAtTs !== false ? date('c', $createdAtTs) : date('c');
+            $relativePdf = str_replace('\\', '/', ltrim(str_replace(__DIR__, '', $filePath), '\\/'));
+            $registry->registerPrestamo([
+                'codigo_eda' => (string)$digitalPost['prestamo']['codigo_eda'],
+                'agente' => $agenteNombre,
+                'nombres' => (string)($digitalPost['prestamo']['nombres'] ?? ''),
+                'apellidos' => (string)($digitalPost['prestamo']['apellidos'] ?? ''),
+                'cedula' => (string)($digitalPost['prestamo']['cedula'] ?? ''),
+                'celular' => (string)($digitalPost['prestamo']['celular'] ?? ''),
+                'placa' => (string)($digitalPost['prestamo']['placa'] ?? ''),
+                'modelo_equipo' => (string)($digitalPost['prestamo']['modelo_equipo'] ?? ''),
+                'numero_serie' => (string)($digitalPost['prestamo']['numero_serie'] ?? ''),
+                'codigo_impresora' => (string)($digitalPost['impresora']['codigo_impresora'] ?? ''),
+                'modelo_impresora' => (string)($digitalPost['impresora']['modelo'] ?? ''),
+                'numero_serie_impresora' => (string)($digitalPost['impresora']['numero_serie'] ?? ''),
+                'observaciones_inicial' => (string)($digitalPost['prestamo']['observaciones'] ?? ''),
+                'pdf' => $relativePdf,
+                'created_at' => $createdAt,
+                'fecha_documento' => $fechaDoc,
+                'hora_documento' => $horaDoc,
+                'digitalizado_desde_fisico' => true,
+            ]);
         } else {
             $prestamoData = (array)($_POST['prestamo'] ?? []);
             $impresoraData = (array)($_POST['impresora'] ?? []);
@@ -651,7 +1190,13 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 throw new RuntimeException('No se permite combinar tipos distintos: EDA ' . $tipoEda . ' con impresora ' . $tipoImp . '.');
             }
 
-            $outputPath = $service->buildPrestamoPathByCode($codigoEda);
+            $agenteNombre = trim(((string)($_POST['prestamo']['nombres'] ?? '')) . ' ' . ((string)($_POST['prestamo']['apellidos'] ?? '')));
+            $outputPath = $service->buildPrestamoPathByCode(
+                $codigoEda,
+                $fuenteEda,
+                (string)($_POST['prestamo']['placa'] ?? ''),
+                $agenteNombre
+            );
             $filePath = $service->generatePrestamo($_POST, $outputPath);
 
             $withCapacitacion = trim((string)(($_POST['capacitacion']['habilitada'] ?? '0'))) === '1';
@@ -662,7 +1207,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             $relativePdf = str_replace('\\', '/', ltrim(str_replace(__DIR__, '', $filePath), '\\/'));
             $registry->registerPrestamo([
                 'codigo_eda' => $codigoEda,
-                'agente' => trim(((string)($_POST['prestamo']['nombres'] ?? '')) . ' ' . ((string)($_POST['prestamo']['apellidos'] ?? ''))),
+                'agente' => $agenteNombre,
                 'nombres' => (string)($_POST['prestamo']['nombres'] ?? ''),
                 'apellidos' => (string)($_POST['prestamo']['apellidos'] ?? ''),
                 'cedula' => (string)($_POST['prestamo']['cedula'] ?? ''),
@@ -678,17 +1223,25 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             ]);
         }
 
-        $generated = basename($filePath);
+        $generatedRelative = projectRelativePath($filePath);
+        $generatedLabel = basename($generatedRelative);
         $extraPdfUrls = [];
         foreach ($extraPdfPaths as $extraPath) {
             if (!is_string($extraPath) || trim($extraPath) === '') {
                 continue;
             }
-            $extraPdfUrls[] = 'format/output/' . rawurlencode(basename($extraPath));
+            $extraRelative = projectRelativePath($extraPath);
+            $extraUrl = buildPublicFileUrl($extraRelative);
+            if ($extraUrl !== '') {
+                $extraPdfUrls[] = $extraUrl;
+            }
         }
         $openInBlank = trim((string)($_POST['open_in_blank'] ?? '')) === '1';
-        if ($openInBlank && in_array($formType, ['prestamo', 'devolucion'], true)) {
-            $pdfUrl = 'format/output/' . rawurlencode($generated);
+        if ($openInBlank && in_array($formType, ['prestamo', 'devolucion', 'capacitacion_manual', 'copia_acta', 'digitalizacion_acta'], true)) {
+            $pdfUrl = buildPublicFileUrl($generatedRelative);
+            if ($pdfUrl === '') {
+                throw new RuntimeException('No fue posible construir la ruta publica del PDF generado.');
+            }
             $reloadUrl = '?view=' . urlencode($viewFromForm);
             $faviconFsPath = __DIR__ . '/assets/img/GCA_favicon.png';
             $faviconVersion = file_exists($faviconFsPath) ? (string)filemtime($faviconFsPath) : (string)time();
@@ -724,7 +1277,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             exit;
         }
 
-        header('Location: ?view=' . urlencode($viewFromForm) . '&ok=1&file=' . urlencode($generated));
+        header('Location: ?view=' . urlencode($viewFromForm) . '&ok=1&file=' . urlencode($generatedRelative) . '&label=' . urlencode($generatedLabel));
         exit;
     } catch (Throwable $e) {
         header('Location: ?view=' . urlencode($viewFromForm) . '&error=' . urlencode($e->getMessage()));

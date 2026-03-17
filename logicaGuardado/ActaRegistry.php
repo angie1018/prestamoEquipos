@@ -26,6 +26,10 @@ class ActaRegistry
     {
         $items = $this->readAll();
         $id = bin2hex(random_bytes(8));
+        $createdAt = (string)($payload['created_at'] ?? '');
+        if ($createdAt === '' || strtotime($createdAt) === false) {
+            $createdAt = date('c');
+        }
 
         $entry = [
             'id' => $id,
@@ -44,7 +48,48 @@ class ActaRegistry
             'pdf' => (string)($payload['pdf'] ?? ''),
             'estado' => 'prestado',
             'observaciones_inicial' => trim((string)($payload['observaciones_inicial'] ?? '')),
+            'fecha_documento' => trim((string)($payload['fecha_documento'] ?? '')),
+            'hora_documento' => trim((string)($payload['hora_documento'] ?? '')),
+            'digitalizado_desde_fisico' => (bool)($payload['digitalizado_desde_fisico'] ?? false),
             'novedades' => [],
+            'created_at' => $createdAt,
+            'updated_at' => date('c'),
+            'devolucion_at' => null,
+        ];
+
+        $items[] = $entry;
+        $this->writeAll($items);
+        return $entry;
+    }
+
+    public function registerCopyFromActa(array $baseActa, string $pdfPath, string $motivo, string $fechaDoc, string $horaDoc, bool $manualDate): array
+    {
+        $items = $this->readAll();
+        $id = bin2hex(random_bytes(8));
+
+        $entry = [
+            'id' => $id,
+            'codigo_eda' => (string)($baseActa['codigo_eda'] ?? ''),
+            'agente' => (string)($baseActa['agente'] ?? ''),
+            'nombres' => (string)($baseActa['nombres'] ?? ''),
+            'apellidos' => (string)($baseActa['apellidos'] ?? ''),
+            'cedula' => (string)($baseActa['cedula'] ?? ''),
+            'celular' => (string)($baseActa['celular'] ?? ''),
+            'placa' => (string)($baseActa['placa'] ?? ''),
+            'modelo_equipo' => (string)($baseActa['modelo_equipo'] ?? ''),
+            'numero_serie' => (string)($baseActa['numero_serie'] ?? ''),
+            'codigo_impresora' => (string)($baseActa['codigo_impresora'] ?? ''),
+            'modelo_impresora' => (string)($baseActa['modelo_impresora'] ?? ''),
+            'numero_serie_impresora' => (string)($baseActa['numero_serie_impresora'] ?? ''),
+            'pdf' => str_replace('\\', '/', $pdfPath),
+            'estado' => 'prestado',
+            'observaciones_inicial' => trim($motivo) !== '' ? 'COPIA: ' . trim($motivo) : '',
+            'novedades' => [],
+            'es_copia' => true,
+            'acta_origen_id' => (string)($baseActa['id'] ?? ''),
+            'fecha_documento' => trim($fechaDoc),
+            'hora_documento' => trim($horaDoc),
+            'fecha_manual' => $manualDate,
             'created_at' => date('c'),
             'updated_at' => date('c'),
             'devolucion_at' => null,
@@ -55,7 +100,7 @@ class ActaRegistry
         return $entry;
     }
 
-    public function markReturned(string $id): void
+    public function markReturned(string $id, ?string $pdfPath = null): void
     {
         $items = $this->readAll();
         foreach ($items as &$item) {
@@ -63,7 +108,24 @@ class ActaRegistry
                 continue;
             }
             $item['estado'] = 'devuelto';
+            if (is_string($pdfPath) && trim($pdfPath) !== '') {
+                $item['pdf'] = str_replace('\\', '/', trim($pdfPath));
+            }
             $item['devolucion_at'] = date('c');
+            $item['updated_at'] = date('c');
+            break;
+        }
+        $this->writeAll($items);
+    }
+
+    public function updatePdfPath(string $id, string $pdfPath): void
+    {
+        $items = $this->readAll();
+        foreach ($items as &$item) {
+            if (($item['id'] ?? '') !== $id) {
+                continue;
+            }
+            $item['pdf'] = str_replace('\\', '/', trim($pdfPath));
             $item['updated_at'] = date('c');
             break;
         }

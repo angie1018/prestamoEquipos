@@ -106,18 +106,52 @@ class PdfFormService
 
     public function generateCapacitacionActas(array $post, string $codigoEda): array
     {
-        $result = [];
-        $gca = $this->generateCapacitacionFromKey('gca', $post, $codigoEda);
-        if ($gca !== '') {
-            $result['gca'] = $gca;
+        return $this->generateCapacitacionDocuments(
+            $this->buildCapacitacionPayloadFromPrestamo($post),
+            ['gca', 'pst'],
+            $codigoEda
+        );
+    }
+
+    public function generateManualCapacitacionActas(array $post): array
+    {
+        $manual = (array)($post['capacitacion_manual'] ?? []);
+        $tipos = (array)($manual['tipos'] ?? []);
+        $selectedKeys = [];
+        foreach (['gca', 'pst'] as $key) {
+            if (trim((string)($tipos[$key] ?? '')) === '1') {
+                $selectedKeys[] = $key;
+            }
         }
 
-        $pst = $this->generateCapacitacionFromKey('pst', $post, $codigoEda);
-        if ($pst !== '') {
-            $result['pst'] = $pst;
+        if ($selectedKeys === []) {
+            throw new RuntimeException('Debes seleccionar al menos un formato de capacitacion.');
         }
 
-        return $result;
+        $cedula = trim((string)($manual['cedula'] ?? ''));
+        if ($cedula === '') {
+            throw new RuntimeException('La cedula es obligatoria para diligenciar la capacitacion.');
+        }
+
+        $fecha = trim((string)($manual['fecha'] ?? ''));
+        if ($fecha === '') {
+            $fecha = date('Y-m-d');
+        }
+
+        $firmas = (array)($post['firmas'] ?? []);
+
+        return $this->generateCapacitacionDocuments(
+            [
+                'cedula' => $cedula,
+                'fecha' => $fecha,
+                'firmas' => [
+                    'firma_agente' => (string)($firmas['firma_recibe'] ?? ''),
+                    'firma_formador' => (string)($firmas['firma_entrega'] ?? ''),
+                ],
+            ],
+            $selectedKeys,
+            'capacitacion-manual-' . $cedula
+        );
     }
 
     public function generateDevolucion(array $post, ?string $actaPath = null): string
@@ -190,7 +224,7 @@ class PdfFormService
             $sigW = 8.0;
             $sigH = 2.3;
             $sigGap = 1.0;
-            $maxX = 195.0 + $this->offsetX;
+            $maxX = 194.4 + $this->offsetX;
 
             $row = max(0, $startRow);
             foreach ($novedades as $item) {
@@ -345,15 +379,15 @@ class PdfFormService
 
     private function buildOutputPathByCodeAndSuffix(string $codigoEda, string $suffix): string
     {
-        $dir = dirname(__DIR__) . '/format/output';
-        if (!is_dir($dir) && !mkdir($dir, 0777, true) && !is_dir($dir)) {
-            throw new RuntimeException('No fue posible crear la carpeta de salida.');
-        }
-
         $slug = preg_replace('/[^A-Za-z0-9_-]+/', '-', trim($codigoEda));
         $slug = trim((string)$slug, '-_');
         if ($slug === '') {
             $slug = 'sin-codigo';
+        }
+
+        $dir = dirname(__DIR__) . '/format/output/' . $slug;
+        if (!is_dir($dir) && !mkdir($dir, 0777, true) && !is_dir($dir)) {
+            throw new RuntimeException('No fue posible crear la carpeta de salida.');
         }
 
         $suffixSlug = preg_replace('/[^A-Za-z0-9_-]+/', '-', trim($suffix));
@@ -370,25 +404,128 @@ class PdfFormService
         return $dir . '/' . $slug . '_' . $suffixSlug . '_' . date('Ymd_His') . '.pdf';
     }
 
-    public function buildPrestamoPathByCode(string $codigoEda): string
+    private function buildCapacitacionOutputPath(string $codigoEda, string $suffix): string
     {
-        $dir = dirname(__DIR__) . '/format/output';
-        if (!is_dir($dir) && !mkdir($dir, 0777, true) && !is_dir($dir)) {
-            throw new RuntimeException('No fue posible crear la carpeta de salida.');
-        }
-
         $slug = preg_replace('/[^A-Za-z0-9_-]+/', '-', trim($codigoEda));
         $slug = trim((string)$slug, '-_');
         if ($slug === '') {
             $slug = 'sin-codigo';
         }
 
-        $candidate = $dir . '/' . $slug . '.pdf';
+        $dir = dirname(__DIR__) . '/format/output/capacitacion/' . $slug;
+        if (!is_dir($dir) && !mkdir($dir, 0777, true) && !is_dir($dir)) {
+            throw new RuntimeException('No fue posible crear la carpeta de salida para capacitacion.');
+        }
+
+        $suffixSlug = preg_replace('/[^A-Za-z0-9_-]+/', '-', trim($suffix));
+        $suffixSlug = trim((string)$suffixSlug, '-_');
+        if ($suffixSlug === '') {
+            $suffixSlug = 'capacitacion';
+        }
+
+        $candidate = $dir . '/' . $slug . '_' . $suffixSlug . '.pdf';
         if (!file_exists($candidate)) {
             return $candidate;
         }
 
-        return $dir . '/' . $slug . '_' . date('Ymd_His') . '.pdf';
+        return $dir . '/' . $slug . '_' . $suffixSlug . '_' . date('Ymd_His') . '.pdf';
+    }
+
+    public function buildPrestamoPathByCode(string $codigoEda, string $fuente, string $placa, string $agente): string
+    {
+        $slug = $this->sanitizePathSegment($codigoEda, 'sin-codigo');
+        $sourceSlug = $this->sanitizePathSegment($fuente, 'sin-fuente');
+        $placaSlug = $this->sanitizePathSegment($placa, 'sin-placa');
+        $agenteSlug = $this->sanitizePathSegment($agente, 'sin-agente');
+
+        $dir = dirname(__DIR__) . '/format/output/producción/' . $sourceSlug . '/' . $slug;
+        if (!is_dir($dir) && !mkdir($dir, 0777, true) && !is_dir($dir)) {
+            throw new RuntimeException('No fue posible crear la carpeta de salida.');
+        }
+
+        $baseFilename = $slug . '_' . $placaSlug . '_' . $agenteSlug;
+        $candidate = $dir . '/' . $baseFilename . '.pdf';
+        if (!file_exists($candidate)) {
+            return $candidate;
+        }
+
+        return $dir . '/' . $baseFilename . '_' . date('Ymd_His') . '.pdf';
+    }
+
+    public function buildPrestamoCopyPath(string $codigoEda, string $fuente, string $placa, string $agente): string
+    {
+        $slug = $this->sanitizePathSegment($codigoEda, 'sin-codigo');
+        $sourceSlug = $this->sanitizePathSegment($fuente, 'sin-fuente');
+        $placaSlug = $this->sanitizePathSegment($placa, 'sin-placa');
+        $agenteSlug = $this->sanitizePathSegment($agente, 'sin-agente');
+
+        $dir = dirname(__DIR__) . '/format/output/producción/' . $sourceSlug . '/' . $slug . '/copias';
+        if (!is_dir($dir) && !mkdir($dir, 0777, true) && !is_dir($dir)) {
+            throw new RuntimeException('No fue posible crear la carpeta de copias de acta.');
+        }
+
+        $baseFilename = $slug . '_' . $placaSlug . '_' . $agenteSlug . '_copia';
+        $candidate = $dir . '/' . $baseFilename . '.pdf';
+        if (!file_exists($candidate)) {
+            return $candidate;
+        }
+
+        return $dir . '/' . $baseFilename . '_' . date('Ymd_His') . '.pdf';
+    }
+
+    public function generatePrestamoCopyFromExisting(string $sourcePdfPath, string $outputPath, string $fecha, string $hora, string $motivo): string
+    {
+        if (!file_exists($sourcePdfPath)) {
+            throw new RuntimeException('No se encontro el PDF original para generar la copia.');
+        }
+
+        $editor = new PdfTemplateEditor();
+        $editor->importTemplate($sourcePdfPath, (int)$this->coords['page']);
+
+        if (isset($this->coords['prestamo']['fecha']['x'], $this->coords['prestamo']['fecha']['y'])) {
+            $xy = $this->coords['prestamo']['fecha'];
+            [$x, $y] = $this->shiftPoint((float)$xy['x'], (float)$xy['y']);
+            $editor->writeText($x, $y, $this->fitText($fecha, 10));
+        }
+        if (isset($this->coords['prestamo']['hora']['x'], $this->coords['prestamo']['hora']['y'])) {
+            $xy = $this->coords['prestamo']['hora'];
+            [$x, $y] = $this->shiftPoint((float)$xy['x'], (float)$xy['y']);
+            $editor->writeText($x, $y, $this->fitText($hora, 10));
+        }
+
+        if (isset($this->coords['prestamo']['observaciones']['x'], $this->coords['prestamo']['observaciones']['y'])) {
+            $xy = $this->coords['prestamo']['observaciones'];
+            [$x, $y] = $this->shiftPoint((float)$xy['x'], (float)$xy['y']);
+            $firstLineX = 53.0 + $this->offsetX;
+            $maxX = 195.0 + $this->offsetX;
+            $lineHeight = 3.4;
+            $maxRows = 5;
+
+            // White-out in two zones with conservative margins:
+            // 1) First line: only after the "OBSERVACIONES:" label.
+            // 2) Lines 2-5: continuation text area without touching table borders.
+            $editor->setFillColor(255, 255, 255);
+            $editor->fillRect(
+                $firstLineX - 0.2,
+                $y - 1.60,
+                ($maxX - $firstLineX) + 0.6,
+                $lineHeight + 4.10
+            );
+            $editor->fillRect(
+                $x + 0.45,
+                $y + $lineHeight - 1.30,
+                ($maxX - ($x + 0.45)) + 0.7,
+                (($maxRows - 1) * $lineHeight) + 0.08
+            );
+
+            $obs = $this->normalizeText($motivo);
+            if ($obs !== '') {
+                $this->writeObservacionesLikePrestamo($editor, $x, $y, $obs);
+            }
+        }
+
+        $editor->output($outputPath);
+        return $outputPath;
     }
 
     private function fitText(string $value, int $max): string
@@ -406,6 +543,26 @@ class PdfFormService
     private function normalizeText(string $value): string
     {
         return trim(preg_replace('/\s+/', ' ', $value) ?? '');
+    }
+
+    private function sanitizePathSegment(string $value, string $fallback): string
+    {
+        $normalized = $this->normalizeText($value);
+        if ($normalized === '') {
+            return $fallback;
+        }
+
+        if (function_exists('iconv')) {
+            $converted = iconv('UTF-8', 'ASCII//TRANSLIT//IGNORE', $normalized);
+            if ($converted !== false) {
+                $normalized = $converted;
+            }
+        }
+
+        $normalized = preg_replace('/[^A-Za-z0-9_-]+/', '-', $normalized);
+        $normalized = trim((string)$normalized, '-_');
+
+        return $normalized !== '' ? $normalized : $fallback;
     }
 
     private function maxLenPrestamo(string $field): int
@@ -502,7 +659,40 @@ class PdfFormService
         return [$x + $this->offsetX, $y + $this->offsetY];
     }
 
-    private function generateCapacitacionFromKey(string $key, array $post, string $codigoEda): string
+    private function buildCapacitacionPayloadFromPrestamo(array $post): array
+    {
+        $prestamo = (array)($post['prestamo'] ?? []);
+        $firmas = (array)($post['firmas'] ?? []);
+
+        $fecha = trim((string)($prestamo['fecha'] ?? ''));
+        if ($fecha === '') {
+            $fecha = date('Y-m-d');
+        }
+
+        return [
+            'cedula' => trim((string)($prestamo['cedula'] ?? '')),
+            'fecha' => $fecha,
+            'firmas' => [
+                'firma_agente' => (string)($firmas['firma_recibe'] ?? ''),
+                'firma_formador' => (string)($firmas['firma_entrega'] ?? ''),
+            ],
+        ];
+    }
+
+    private function generateCapacitacionDocuments(array $payload, array $keys, string $outputSlug): array
+    {
+        $result = [];
+        foreach ($keys as $key) {
+            $path = $this->generateCapacitacionFromKey($key, $payload, $outputSlug);
+            if ($path !== '') {
+                $result[] = $path;
+            }
+        }
+
+        return $result;
+    }
+
+    private function generateCapacitacionFromKey(string $key, array $payload, string $outputSlug): string
     {
         $cfg = $this->capCoords[$key] ?? null;
         if (!is_array($cfg)) {
@@ -515,16 +705,14 @@ class PdfFormService
         }
 
         $page = (int)($this->capCoords['page'] ?? 1);
-        $prestamo = (array)($post['prestamo'] ?? []);
-        $firmas = (array)($post['firmas'] ?? []);
-
-        $cedula = trim((string)($prestamo['cedula'] ?? ''));
-        $fecha = trim((string)($prestamo['fecha'] ?? ''));
+        $cedula = trim((string)($payload['cedula'] ?? ''));
+        $fecha = trim((string)($payload['fecha'] ?? ''));
         if ($fecha === '') {
             $fecha = date('Y-m-d');
         }
+        $firmas = (array)($payload['firmas'] ?? []);
 
-        $output = $this->buildOutputPathByCodeAndSuffix($codigoEda, 'capacitacion_' . $key);
+        $output = $this->buildCapacitacionOutputPath($outputSlug, 'capacitacion_' . $key);
 
         $editor = new PdfTemplateEditor();
         $editor->importTemplate($template, $page);
@@ -547,8 +735,8 @@ class PdfFormService
         }
 
         $firmaMap = [
-            'firma_agente' => (string)($firmas['firma_recibe'] ?? ''),
-            'firma_formador' => (string)($firmas['firma_entrega'] ?? ''),
+            'firma_agente' => (string)($firmas['firma_agente'] ?? ''),
+            'firma_formador' => (string)($firmas['firma_formador'] ?? ''),
         ];
         foreach ((array)($cfg['firmas'] ?? []) as $name => $box) {
             if (!is_array($box) || !isset($box['x'], $box['y'], $box['w'], $box['h'])) {

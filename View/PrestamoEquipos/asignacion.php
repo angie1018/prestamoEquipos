@@ -52,17 +52,22 @@ $firmasPrestamo = [
 $logicaGuardadoPrestamo = null;
 $logicaGuardadoDevolucion = null;
 $signaturesLocked = isset($_GET['ok']) && ((string)$_GET['ok'] === '1');
+$generatedFileParam = trim((string)($_GET['file'] ?? ''));
+$generatedFileLabel = trim((string)($_GET['label'] ?? ''));
+if ($generatedFileLabel === '' && $generatedFileParam !== '') {
+    $generatedFileLabel = basename(str_replace('\\', '/', $generatedFileParam));
+}
 ?>
 
 <section class="card">
     <h2>1. Prestamo de Elementos</h2>
 
-    <?php if (isset($_GET['ok']) && ($_GET['ok'] === '1') && !empty($_GET['file'])): ?>
+    <?php if (isset($_GET['ok']) && ($_GET['ok'] === '1') && $generatedFileParam !== ''): ?>
         <p class="flash-success">
             PDF generado correctamente:
-            <a class="pdf-link" href="format/output/<?= htmlspecialchars((string)$_GET['file'], ENT_QUOTES, 'UTF-8') ?>" target="_blank" rel="noopener">
+            <a class="pdf-link" href="<?= htmlspecialchars($generatedFileParam, ENT_QUOTES, 'UTF-8') ?>" target="_blank" rel="noopener">
                 <img src="assets/img/GCA.png" alt="" class="pdf-link-icon" aria-hidden="true">
-                <?= htmlspecialchars((string)$_GET['file'], ENT_QUOTES, 'UTF-8') ?>
+                <?= htmlspecialchars($generatedFileLabel, ENT_QUOTES, 'UTF-8') ?>
             </a>
         </p>
         <p class="action-row">
@@ -72,6 +77,11 @@ $signaturesLocked = isset($_GET['ok']) && ((string)$_GET['ok'] === '1');
     <?php if (!empty($_GET['error'])): ?>
         <p class="flash-error"><?= htmlspecialchars((string)$_GET['error'], ENT_QUOTES, 'UTF-8') ?></p>
     <?php endif; ?>
+
+    <p class="action-row">
+        <a class="secondary-btn action-link" href="?view=digitalizacion" aria-label="Digitalizar acta fisica">Digitalizar acta fisica</a>
+        <a class="secondary-btn action-link" href="?view=copias" aria-label="Generar copia de acta">Crear copia de acta</a>
+    </p>
 
     <form class="data-form" method="post" action="?view=asignacion" target="_blank" data-signatures-locked="<?= $signaturesLocked ? '1' : '0' ?>">
         <input type="hidden" name="form_type" value="prestamo">
@@ -560,6 +570,10 @@ $signaturesLocked = isset($_GET['ok']) && ((string)$_GET['ok'] === '1');
         if (/^[\w\d]+Z$/.test(normalized) && !/-Z$/.test(normalized)) {
             normalized = normalized.slice(0, -1) + '-Z';
         }
+        const match = normalized.match(/^(\d+)-(A|Z)$/);
+        if (match) {
+            normalized = match[1].padStart(3, '0') + '-' + match[2];
+        }
         return normalized;
     }
 
@@ -790,9 +804,55 @@ $signaturesLocked = isset($_GET['ok']) && ((string)$_GET['ok'] === '1');
 
         return {
             items: Array.isArray(payload.items) ? payload.items : [],
+            pendingEntregaItems: Array.isArray(payload.pending_entrega_items) ? payload.pending_entrega_items : [],
+            pendingEntregaCount: Number(payload.pending_entrega_count || 0),
             pendingCount: Number(payload.pending_inventory_sync_count || 0),
             pendingMessage: payload.pending_message ? String(payload.pending_message) : ''
         };
+    }
+
+    function createSectionRow(message, colSpan, tone) {
+        if (!inventoryListBody) return;
+        const row = document.createElement('tr');
+        row.className = 'inventory-section-row';
+        if (tone) {
+            row.classList.add('inventory-section-row-' + tone);
+        }
+        const cell = document.createElement('td');
+        cell.colSpan = colSpan;
+        cell.textContent = String(message || '');
+        row.appendChild(cell);
+        inventoryListBody.appendChild(row);
+    }
+
+    function appendDeviceRow(item, type, statusLabel) {
+        if (!inventoryListBody) return;
+
+        const row = document.createElement('tr');
+        if (type === 'eda') {
+            appendCell(row, item.codigo_eda || '');
+            appendCell(row, item.modelo_equipo || '');
+            appendCell(row, item.numero_serie || '');
+            appendCell(row, item.numero_simcard || '');
+            appendCell(row, statusLabel || item.estado_eda || '');
+        } else {
+            appendCell(row, item.codigo_impresora || '');
+            appendCell(row, item.modelo || '');
+            appendCell(row, item.numero_serie || '');
+            appendCell(row, statusLabel || item.estado_impresora || '');
+        }
+
+        const actionCell = document.createElement('td');
+        const selectBtn = document.createElement('button');
+        selectBtn.type = 'button';
+        selectBtn.className = 'secondary-btn inventory-select-btn';
+        selectBtn.textContent = 'Usar';
+        selectBtn.addEventListener('click', function () {
+            selectDisponible(item, type);
+        });
+        actionCell.appendChild(selectBtn);
+        row.appendChild(actionCell);
+        inventoryListBody.appendChild(row);
     }
 
     async function selectDisponible(item, type) {
@@ -819,19 +879,21 @@ $signaturesLocked = isset($_GET['ok']) && ((string)$_GET['ok'] === '1');
         clearInventoryListTable();
         const sourceFilter = selectedSource || '';
         const sourceSuffix = sourceFilter ? ' (' + sourceLabel(sourceFilter) + ')' : '';
+        const pendingEntregaItems = meta && Array.isArray(meta.pendingEntregaItems) ? meta.pendingEntregaItems : [];
+        const pendingEntregaCount = meta && Number(meta.pendingEntregaCount || 0) > 0 ? Number(meta.pendingEntregaCount || 0) : 0;
 
         if (type === 'eda') {
             inventoryListTitle.textContent = 'EDA disponibles' + sourceSuffix;
-            createHeadRow(['Codigo EDA', 'Modelo', 'Serial', 'Sim card', 'Accion']);
+            createHeadRow(['Codigo EDA', 'Modelo', 'Serial', 'Sim card', 'Estado', 'Accion']);
         } else {
             inventoryListTitle.textContent = 'Impresoras disponibles' + sourceSuffix;
-            createHeadRow(['Codigo impresora', 'Modelo', 'Serial', 'Accion']);
+            createHeadRow(['Codigo impresora', 'Modelo', 'Serial', 'Estado', 'Accion']);
         }
 
         const pendingCount = meta && Number(meta.pendingCount || 0) > 0 ? Number(meta.pendingCount || 0) : 0;
         const pendingMessage = meta && meta.pendingMessage ? String(meta.pendingMessage) : 'Pendiente cambios en el inventario';
 
-        if (!Array.isArray(items) || items.length === 0) {
+        if ((!Array.isArray(items) || items.length === 0) && pendingEntregaCount === 0) {
             if (pendingCount > 0) {
                 const suffix = pendingCount === 1 ? ' (1 equipo ya asignado en este proyecto).' : ' (' + pendingCount + ' equipos ya asignados en este proyecto).';
                 setInventoryListStatus(pendingMessage + suffix, 'info');
@@ -841,37 +903,29 @@ $signaturesLocked = isset($_GET['ok']) && ((string)$_GET['ok'] === '1');
             return;
         }
 
-        if (pendingCount > 0) {
+        if (pendingCount > 0 && pendingEntregaCount > 0) {
+            setInventoryListStatus('Selecciona un dispositivo para autollenar. Tambien se muestran equipos en Entrega Pendiente (GCA2). ' + pendingMessage + '.', 'success');
+        } else if (pendingEntregaCount > 0) {
+            setInventoryListStatus('Selecciona un dispositivo para autollenar. Tambien se muestran equipos en Entrega Pendiente (GCA2).', 'success');
+        } else if (pendingCount > 0) {
             setInventoryListStatus('Selecciona un dispositivo para autollenar. ' + pendingMessage + '.', 'success');
         } else {
             setInventoryListStatus('Selecciona un dispositivo para autollenar.', 'success');
         }
 
-        items.forEach(function (item) {
-            const row = document.createElement('tr');
-            if (type === 'eda') {
-                appendCell(row, item.codigo_eda || '');
-                appendCell(row, item.modelo_equipo || '');
-                appendCell(row, item.numero_serie || '');
-                appendCell(row, item.numero_simcard || '');
-            } else {
-                appendCell(row, item.codigo_impresora || '');
-                appendCell(row, item.modelo || '');
-                appendCell(row, item.numero_serie || '');
-            }
-
-            const actionCell = document.createElement('td');
-            const selectBtn = document.createElement('button');
-            selectBtn.type = 'button';
-            selectBtn.className = 'secondary-btn inventory-select-btn';
-            selectBtn.textContent = 'Usar';
-            selectBtn.addEventListener('click', function () {
-                selectDisponible(item, type);
+        if (Array.isArray(items) && items.length > 0) {
+            createSectionRow('Disponibles', type === 'eda' ? 6 : 5, 'available');
+            items.forEach(function (item) {
+                appendDeviceRow(item, type, 'Disponible');
             });
-            actionCell.appendChild(selectBtn);
-            row.appendChild(actionCell);
-            inventoryListBody.appendChild(row);
-        });
+        }
+
+        if (pendingEntregaCount > 0) {
+            createSectionRow('Entrega Pendiente', type === 'eda' ? 6 : 5, 'pending');
+            pendingEntregaItems.forEach(function (item) {
+                appendDeviceRow(item, type, 'Entrega Pendiente');
+            });
+        }
     }
 
     async function refreshDisponibles() {
