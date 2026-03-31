@@ -10,6 +10,7 @@
             $navItems = [
                 'asignacion'  => 'Asignación',
                 'digitalizacion' => 'Digitalización',
+                'nueva_imp_pst' => 'Nueva imp (PST)',
                 'copias'      => 'Copias',
                 'capacitacion' => 'Capacitación',
                 'devolucion'  => 'Devolución',

@@ -35,7 +35,7 @@ if ($generatedFileLabel === '' && $generatedFileParam !== '') {
         <input type="hidden" name="view" value="novedades">
         <div class="search-fields">
             <label class="search-field search-field-year">
-                <span class="search-label">Año</span>
+                <span class="search-label">AÃƒÂ±o</span>
                 <select name="year">
                     <option value="todos" <?= (($actaSearchYear ?? '') === '' || ($actaSearchYear ?? '') === 'todos') ? 'selected' : '' ?>>Todos</option>
                     <?php foreach (($actaYears ?? []) as $year): ?>
@@ -97,7 +97,7 @@ if ($generatedFileLabel === '' && $generatedFileParam !== '') {
                 <?php foreach (($actaYears ?? []) as $year): ?>
                     <?php $actasDelAno = (array)($groupedActaResults[$year] ?? []); ?>
                     <?php if (count($actasDelAno) === 0) continue; ?>
-                    <optgroup label="Año <?= htmlspecialchars((string)$year, ENT_QUOTES, 'UTF-8') ?>">
+                    <optgroup label="AÃƒÂ±o <?= htmlspecialchars((string)$year, ENT_QUOTES, 'UTF-8') ?>">
                         <?php foreach ($actasDelAno as $acta): ?>
                             <?php $remainingRows = (int)($acta['remaining_rows_observaciones'] ?? 0); ?>
                             <option value="<?= htmlspecialchars((string)$acta['id'], ENT_QUOTES, 'UTF-8') ?>" data-remaining-rows="<?= $remainingRows ?>">
@@ -166,6 +166,11 @@ if ($generatedFileLabel === '' && $generatedFileParam !== '') {
     const signatureLocked = {};
     let activeSignatureId = '';
     let modalDrawing = false;
+    let lastDrawPoint = null;
+    let lastDrawTime = 0;
+    const strokeMin = 3.4;
+    const strokeMax = 8.6;
+    const strokeSpeedThreshold = 1.2;
 
     function drawDataUrlOnCanvas(canvas, dataUrl) {
         if (!canvas || !dataUrl) return;
@@ -228,31 +233,54 @@ if ($generatedFileLabel === '' && $generatedFileParam !== '') {
         const touch = e.touches ? e.touches[0] : null;
         const clientX = touch ? touch.clientX : e.clientX;
         const clientY = touch ? touch.clientY : e.clientY;
-        return { x: clientX - rect.left, y: clientY - rect.top };
+        const scaleX = rect.width > 0 ? (modalCanvas.width / rect.width) : 1;
+        const scaleY = rect.height > 0 ? (modalCanvas.height / rect.height) : 1;
+        return { x: (clientX - rect.left) * scaleX, y: (clientY - rect.top) * scaleY };
     }
 
     function startModalDraw(e) {
         if (!modalCtx) return;
         modalDrawing = true;
         const p = getModalPos(e);
+        lastDrawPoint = p;
+        lastDrawTime = Date.now();
         modalCtx.beginPath();
         modalCtx.moveTo(p.x, p.y);
         e.preventDefault();
     }
 
+    function resolveStrokeWidth(p) {
+        if (!lastDrawPoint || !lastDrawTime) return strokeMax;
+        const now = Date.now();
+        const dt = Math.max(1, now - lastDrawTime);
+        const dx = p.x - lastDrawPoint.x;
+        const dy = p.y - lastDrawPoint.y;
+        const distance = Math.sqrt((dx * dx) + (dy * dy));
+        const speed = distance / dt;
+        const ratio = Math.min(1, speed / strokeSpeedThreshold);
+        return strokeMax - ((strokeMax - strokeMin) * ratio);
+    }
+
     function moveModalDraw(e) {
         if (!modalCtx || !modalDrawing) return;
         const p = getModalPos(e);
-        modalCtx.lineWidth = 2;
+        modalCtx.lineWidth = resolveStrokeWidth(p);
         modalCtx.lineCap = 'round';
+        modalCtx.lineJoin = 'round';
         modalCtx.strokeStyle = '#1c2430';
         modalCtx.lineTo(p.x, p.y);
         modalCtx.stroke();
+        modalCtx.beginPath();
+        modalCtx.moveTo(p.x, p.y);
+        lastDrawPoint = p;
+        lastDrawTime = Date.now();
         e.preventDefault();
     }
 
     function stopModalDraw() {
         modalDrawing = false;
+        lastDrawPoint = null;
+        lastDrawTime = 0;
     }
 
     if (modalCanvas) {

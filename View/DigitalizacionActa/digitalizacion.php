@@ -2,7 +2,7 @@
 $digitalizacionData = [
     'codigo_eda' => '',
     'fecha' => date('Y-m-d'),
-    'hora' => date('H:i'),
+    'hora' => '00:00',
 ];
 
 $checkListDispositivo = [
@@ -57,6 +57,7 @@ if ($generatedFileLabel === '' && $generatedFileParam !== '') {
         <input type="hidden" name="form_type" value="digitalizacion_acta">
         <input type="hidden" name="open_in_blank" value="1">
         <input type="hidden" name="digitalizacion[consultado]" id="digitalizacion_consultado" value="0">
+        <input type="hidden" name="capacitacion[fecha_inventario]" id="digital_fecha_capacitacion_inventario" value="">
 
         <input type="hidden" name="prestamo[fecha]" id="digital_fecha_asignacion" value="<?= htmlspecialchars($digitalizacionData['fecha'], ENT_QUOTES, 'UTF-8') ?>">
         <input type="hidden" name="prestamo[placa]" id="digital_placa" value="">
@@ -64,7 +65,7 @@ if ($generatedFileLabel === '' && $generatedFileParam !== '') {
         <input type="hidden" name="prestamo[apellidos]" id="digital_apellidos" value="">
         <input type="hidden" name="prestamo[cedula]" id="digital_cedula" value="">
         <input type="hidden" name="prestamo[celular]" id="digital_celular" value="">
-        <input type="hidden" name="prestamo[empresa_unidad]" id="digital_empresa_unidad" value="Tránsito">
+        <input type="hidden" name="prestamo[empresa_unidad]" id="digital_empresa_unidad" value="TrÃ¡nsito">
         <input type="hidden" name="prestamo[clase_equipo]" value="Movil PDA">
         <input type="hidden" name="prestamo[modelo_equipo]" id="digital_modelo_eda" value="">
         <input type="hidden" name="prestamo[numero_serie]" id="digital_serial_eda" value="">
@@ -106,7 +107,7 @@ if ($generatedFileLabel === '' && $generatedFileParam !== '') {
             </label>
 
             <label>Hora de asignacion (manual)
-                <input type="time" name="prestamo[hora]" id="digital_hora_asignacion" value="<?= htmlspecialchars($digitalizacionData['hora'], ENT_QUOTES, 'UTF-8') ?>" required>
+                <input type="time" name="prestamo[hora]" id="digital_hora_asignacion" value="00:00" required>
             </label>
         </div>
 
@@ -123,6 +124,7 @@ if ($generatedFileLabel === '' && $generatedFileParam !== '') {
                             <th>Cedula</th>
                             <th>Telefono</th>
                         <th>Fecha asignacion</th>
+                        <th>Fecha capacitacion actual</th>
                     </tr>
                 </thead>
                 <tbody>
@@ -136,15 +138,17 @@ if ($generatedFileLabel === '' && $generatedFileParam !== '') {
                             <td id="res_cedula_agente"></td>
                             <td id="res_telefono_agente"></td>
                         <td id="res_fecha_asignacion"></td>
+                        <td id="res_fecha_capacitacion_actual"></td>
                     </tr>
                 </tbody>
             </table>
         </div>
 
-        <label>
+        <label class="confirmation-checkbox-label">
             <input type="checkbox" name="digitalizacion[confirmado]" id="digitalizacion_confirmado" value="1" required>
-            Confirmo que los datos consultados corresponden al acta fisica y deseo generar el formato digital.
+            <span>âœ“ Confirmo que los datos consultados corresponden al acta fisica y deseo generar el formato digital.</span>
         </label>
+        <p id="digital_confirm_warning" class="flash-error" style="display:none; font-weight: bold; font-size: 1.05rem;">âš ï¸ Marca la confirmaciÃ³n</p>
 
         <h3>Checklist Dispositivo Movil (B/M)</h3>
         <div class="table-wrap">
@@ -215,7 +219,6 @@ if ($generatedFileLabel === '' && $generatedFileParam !== '') {
             </label>
         </div>
 
-        <p id="digital_confirm_warning" class="flash-error" style="display:none;">Debes confirmar que los datos consultados corresponden al acta fisica antes de generar.</p>
         <button type="submit" id="digital_submit_btn" disabled>Generar acta digitalizada</button>
     </form>
 
@@ -234,6 +237,16 @@ if ($generatedFileLabel === '' && $generatedFileParam !== '') {
 </section>
 
 <script>
+// Inicializar hora a 00:00
+window.addEventListener('DOMContentLoaded', function () {
+    const horaInput = document.getElementById('digital_hora_asignacion');
+    if (horaInput) {
+        horaInput.value = '00:00';
+    }
+});
+</script>
+
+<script>
 (function () {
     const codeInput = document.getElementById('digitalizacion_codigo_eda');
     const lookupBtn = document.getElementById('digitalizacion_consultar_btn');
@@ -246,6 +259,7 @@ if ($generatedFileLabel === '' && $generatedFileParam !== '') {
 
     const fechaHidden = document.getElementById('digital_fecha_asignacion');
     const fechaShown = document.getElementById('digital_fecha_mostrada');
+    const fechaCapInvHidden = document.getElementById('digital_fecha_capacitacion_inventario');
 
     const placaInput = document.getElementById('digital_placa');
     const nombresInput = document.getElementById('digital_nombres');
@@ -269,6 +283,9 @@ if ($generatedFileLabel === '' && $generatedFileParam !== '') {
     const resCedula = document.getElementById('res_cedula_agente');
     const resTelefono = document.getElementById('res_telefono_agente');
     const resFecha = document.getElementById('res_fecha_asignacion');
+    const resFechaCapActual = document.getElementById('res_fecha_capacitacion_actual');
+
+    const capToggle = document.getElementById('digital_capacitacion_habilitada');
 
     let inventoryValidated = false;
 
@@ -377,6 +394,8 @@ if ($generatedFileLabel === '' && $generatedFileParam !== '') {
         if (serialImp) serialImp.value = '';
 
         if (resumen) resumen.style.display = 'none';
+        if (resFechaCapActual) resFechaCapActual.textContent = '';
+        if (fechaCapInvHidden) fechaCapInvHidden.value = '';
         if (consultedInput) consultedInput.value = '0';
         inventoryValidated = false;
         if (confirmCheck) confirmCheck.checked = false;
@@ -395,31 +414,34 @@ if ($generatedFileLabel === '' && $generatedFileParam !== '') {
         const estadoImpresora = String(data.estado_impresora_asociada || '').trim();
 
         if (!isProduccion(estadoEda)) {
-            throw new Error('El equipo no esta en produccion. Estado actual: ' + (estadoEda || 'Sin estado') + '.');
+            throw new Error('Equipo no disponible');
         }
         if (!isProduccion(estadoImpresora)) {
-            throw new Error('La impresora asociada no esta en produccion. Estado actual: ' + (estadoImpresora || 'Sin estado') + '.');
+            throw new Error('Impresora no disponible');
         }
         if (!codigoImpresora) {
-            throw new Error('No se encontro impresora asociada al EDA consultado.');
+            throw new Error('Sin impresora asociada');
         }
 
         const fechaAsignacion = normalizeDate(data.fecha_asignacion || '');
         if (!fechaAsignacion) {
-            throw new Error('No se encontro fecha de asignacion para este equipo.');
+            throw new Error('Sin fecha de asignaciÃ³n');
         }
+
+        const fechaCapActual = normalizeDate(data.fecha_capacitacion_eda || data.fecha_capacitacion_impresora || '');
 
         const plate = String(data.placa_agente || '').trim();
         const nameParts = splitName(data);
         const fullName = String((data.agente_nombre || (nameParts.nombres + ' ' + nameParts.apellidos))).trim();
 
         if (!nameParts.nombres || !nameParts.apellidos) {
-            throw new Error('No se encontro nombre completo del agente en la consulta.');
+            throw new Error('Datos de agente incompletos');
         }
 
         if (codeInput) codeInput.value = codigoEda;
         if (fechaHidden) fechaHidden.value = fechaAsignacion;
         if (fechaShown) fechaShown.value = fechaAsignacion;
+        if (fechaCapInvHidden) fechaCapInvHidden.value = fechaAsignacion;
 
         if (placaInput) placaInput.value = plate;
         if (nombresInput) nombresInput.value = nameParts.nombres;
@@ -443,6 +465,7 @@ if ($generatedFileLabel === '' && $generatedFileParam !== '') {
         if (resCedula) resCedula.textContent = String(data.cedula_agente || '').trim();
         if (resTelefono) resTelefono.textContent = String(data.celular_agente || '').trim();
         if (resFecha) resFecha.textContent = fechaAsignacion;
+        if (resFechaCapActual) resFechaCapActual.textContent = fechaCapActual || 'Sin fecha';
 
         if (resumen) resumen.style.display = 'block';
 
@@ -454,7 +477,7 @@ if ($generatedFileLabel === '' && $generatedFileParam !== '') {
     async function consultarEquipo() {
         const code = String(codeInput ? codeInput.value : '').trim();
         if (!code) {
-            setLookupMessage('Ingresa un codigo EDA.', 'error');
+            setLookupMessage('Ingresa cÃ³digo EDA', 'error');
             clearConsultedData();
             return;
         }
@@ -470,16 +493,16 @@ if ($generatedFileLabel === '' && $generatedFileParam !== '') {
             const payload = await response.json();
 
             if (!response.ok || !payload || payload.ok !== true) {
-                throw new Error((payload && payload.message) ? payload.message : 'No se pudo consultar el inventario.');
+                throw new Error((payload && payload.message) ? payload.message : 'Error en consulta');
             }
             if (!payload.found || !payload.data) {
-                throw new Error('No se encontro el equipo para ese codigo.');
+                throw new Error('Equipo no encontrado');
             }
 
             fillConsultedData(payload.data);
-            setLookupMessage('Consulta lista. Solo diligencia la hora y confirma.', 'success');
+            setLookupMessage('Equipo listo. Completa la hora.', 'success');
         } catch (error) {
-            setLookupMessage(error instanceof Error ? error.message : 'No se pudo consultar el inventario.', 'error');
+            setLookupMessage(error instanceof Error ? error.message : 'Error en consulta', 'error');
             clearConsultedData();
         }
     }
@@ -506,6 +529,11 @@ if ($generatedFileLabel === '' && $generatedFileParam !== '') {
             if (warning) warning.style.display = 'none';
         });
     }
+    if (capToggle) {
+        capToggle.addEventListener('change', function () {
+            updateSubmitAvailability();
+        });
+    }
 
     const form = document.getElementById('digitalizacion_form');
     if (form) {
@@ -514,11 +542,28 @@ if ($generatedFileLabel === '' && $generatedFileParam !== '') {
             if (!confirmCheck || !confirmCheck.checked) {
                 event.preventDefault();
                 if (warning) {
+                    warning.textContent = 'âš ï¸ Â¡OBLIGATORIO! Debes marcar la confirmaciÃ³n arriba antes de generar el acta.';
                     warning.style.display = 'block';
+                    warning.style.padding = '1rem';
+                    warning.style.fontSize = '1.1rem';
+                    warning.style.fontWeight = 'bold';
                     warning.scrollIntoView({ behavior: 'smooth', block: 'center' });
                 }
-            } else {
-                if (warning) warning.style.display = 'none';
+                return;
+            }
+
+            const horaInput = document.getElementById('digital_hora_asignacion');
+            if (!horaInput || horaInput.value === '00:00') {
+                event.preventDefault();
+                if (warning) {
+                    warning.textContent = 'âš ï¸ Debes cambiar la hora de asignacion. No puede quedar en 00:00.';
+                    warning.style.display = 'block';
+                    warning.style.padding = '1rem';
+                    warning.style.fontSize = '1.1rem';
+                    warning.style.fontWeight = 'bold';
+                    warning.scrollIntoView({ behavior: 'smooth', block: 'center' });
+                }
+                return;
             }
         });
     }
@@ -556,6 +601,11 @@ if ($generatedFileLabel === '' && $generatedFileParam !== '') {
     const modalCtx = modalCanvas ? modalCanvas.getContext('2d') : null;
     let activeSignatureId = '';
     let drawing = false;
+    let lastDrawPoint = null;
+    let lastDrawTime = 0;
+    const strokeMin = 2.6;
+    const strokeMax = 6.4;
+    const strokeSpeedThreshold = 1.2;
 
     function drawDataUrlOnCanvas(canvas, dataUrl) {
         if (!canvas || !dataUrl) return;
@@ -594,31 +644,57 @@ if ($generatedFileLabel === '' && $generatedFileParam !== '') {
         const touch = e.touches ? e.touches[0] : null;
         const clientX = touch ? touch.clientX : e.clientX;
         const clientY = touch ? touch.clientY : e.clientY;
-        return { x: clientX - rect.left, y: clientY - rect.top };
+        const scaleX = rect.width > 0 ? (modalCanvas.width / rect.width) : 1;
+        const scaleY = rect.height > 0 ? (modalCanvas.height / rect.height) : 1;
+        return {
+            x: (clientX - rect.left) * scaleX,
+            y: (clientY - rect.top) * scaleY,
+        };
     }
 
     function startDraw(e) {
         if (!modalCtx) return;
         drawing = true;
         const p = modalPos(e);
+        lastDrawPoint = p;
+        lastDrawTime = Date.now();
         modalCtx.beginPath();
         modalCtx.moveTo(p.x, p.y);
         e.preventDefault();
     }
 
+    function resolveStrokeWidth(p) {
+        if (!lastDrawPoint || !lastDrawTime) return strokeMax;
+        const now = Date.now();
+        const dt = Math.max(1, now - lastDrawTime);
+        const dx = p.x - lastDrawPoint.x;
+        const dy = p.y - lastDrawPoint.y;
+        const distance = Math.sqrt((dx * dx) + (dy * dy));
+        const speed = distance / dt;
+        const ratio = Math.min(1, speed / strokeSpeedThreshold);
+        return strokeMax - ((strokeMax - strokeMin) * ratio);
+    }
+
     function moveDraw(e) {
         if (!modalCtx || !drawing) return;
         const p = modalPos(e);
-        modalCtx.lineWidth = 2;
+        modalCtx.lineWidth = resolveStrokeWidth(p);
         modalCtx.lineCap = 'round';
+        modalCtx.lineJoin = 'round';
         modalCtx.strokeStyle = '#1c2430';
         modalCtx.lineTo(p.x, p.y);
         modalCtx.stroke();
+        modalCtx.beginPath();
+        modalCtx.moveTo(p.x, p.y);
+        lastDrawPoint = p;
+        lastDrawTime = Date.now();
         e.preventDefault();
     }
 
     function stopDraw() {
         drawing = false;
+        lastDrawPoint = null;
+        lastDrawTime = 0;
     }
 
     if (modalCanvas) {

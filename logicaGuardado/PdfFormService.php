@@ -133,10 +133,17 @@ class PdfFormService
             throw new RuntimeException('La cedula es obligatoria para diligenciar la capacitacion.');
         }
 
+        $agente = trim((string)($manual['agente'] ?? ''));
+        $placa = trim((string)($manual['placa'] ?? ''));
+
         $fecha = trim((string)($manual['fecha'] ?? ''));
         if ($fecha === '') {
             $fecha = date('Y-m-d');
         }
+        $fechaSlug = strtotime($fecha) !== false ? date('Ymd', strtotime($fecha)) : date('Ymd');
+
+        $agenteSlug = $this->sanitizePathSegment($agente, 'sin-agente');
+        $placaSlug = $this->sanitizePathSegment($placa, 'sin-placa');
 
         $firmas = (array)($post['firmas'] ?? []);
 
@@ -150,7 +157,7 @@ class PdfFormService
                 ],
             ],
             $selectedKeys,
-            'capacitacion-manual-' . $cedula
+            'capacitacion-manual-' . $agenteSlug . '-' . $placaSlug . '-' . $fechaSlug
         );
     }
 
@@ -221,9 +228,9 @@ class PdfFormService
             [$nextLinesX, $y] = $this->shiftPoint((float)$xy['x'], (float)$xy['y']);
             $firstLineX = 53.0 + $this->offsetX;
             $lineHeight = 3.4;
-            $sigW = 8.0;
-            $sigH = 2.3;
-            $sigGap = 1.0;
+            $sigW = 18.0;
+            $sigH = 5.0;
+            $sigGap = 1.2;
             $maxX = 194.4 + $this->offsetX;
 
             $row = max(0, $startRow);
@@ -272,7 +279,7 @@ class PdfFormService
 
                 if ($firma !== '') {
                     $sigX = $dateX + $dateWidth + $sigGap;
-                    $sigY = $lastY - 1.6;
+                    $sigY = $lastY - 3.3;
                     $editor->placeImageFromDataUrl($firma, $sigX, $sigY, $sigW, $sigH);
                 }
 
@@ -290,8 +297,8 @@ class PdfFormService
         $firstLineX = 53.0 + $this->offsetX;
         $nextLinesX = $this->coords['prestamo']['observaciones']['x'] + $this->offsetX;
         $maxX = 195.0 + $this->offsetX;
-        $sigW = 8.0;
-        $sigGap = 1.0;
+        $sigW = 18.0;
+        $sigGap = 1.2;
         $maxRows = 5;
 
         $row = 0;
@@ -551,6 +558,23 @@ class PdfFormService
         if ($normalized === '') {
             return $fallback;
         }
+
+        // Normalize common Spanish diacritics and punctuation before slug conversion.
+        $normalized = strtr($normalized, [
+            'Á' => 'A', 'À' => 'A', 'Ä' => 'A', 'Â' => 'A', 'Ã' => 'A',
+            'É' => 'E', 'È' => 'E', 'Ë' => 'E', 'Ê' => 'E',
+            'Í' => 'I', 'Ì' => 'I', 'Ï' => 'I', 'Î' => 'I',
+            'Ó' => 'O', 'Ò' => 'O', 'Ö' => 'O', 'Ô' => 'O', 'Õ' => 'O',
+            'Ú' => 'U', 'Ù' => 'U', 'Ü' => 'U', 'Û' => 'U',
+            'Ñ' => 'N', 'Ç' => 'C',
+            'á' => 'a', 'à' => 'a', 'ä' => 'a', 'â' => 'a', 'ã' => 'a',
+            'é' => 'e', 'è' => 'e', 'ë' => 'e', 'ê' => 'e',
+            'í' => 'i', 'ì' => 'i', 'ï' => 'i', 'î' => 'i',
+            'ó' => 'o', 'ò' => 'o', 'ö' => 'o', 'ô' => 'o', 'õ' => 'o',
+            'ú' => 'u', 'ù' => 'u', 'ü' => 'u', 'û' => 'u',
+            'ñ' => 'n', 'ç' => 'c',
+            '’' => '',  '‘' => '',  '\'' => '', '"' => '', '´' => '', '`' => '',
+        ]);
 
         if (function_exists('iconv')) {
             $converted = iconv('UTF-8', 'ASCII//TRANSLIT//IGNORE', $normalized);

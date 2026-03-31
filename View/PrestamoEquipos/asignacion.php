@@ -1,9 +1,9 @@
-﻿<?php
+<?php
 // Variables base para prestamo (sin procesamiento por ahora)
 $prestamoElementos = [
     'codigo_eda' => '',
     'fecha' => date('Y-m-d'),
-    'hora' => date('H:i'),
+    'hora' => '00:00',
     'placa' => '',
     'nombres' => '',
     'apellidos' => '',
@@ -156,6 +156,7 @@ if ($generatedFileLabel === '' && $generatedFileParam !== '') {
 
         <h3>Checklist Dispositivo Movil (B/M)</h3>
         <div class="table-wrap">
+            <button type="button" class="secondary-btn" id="check_dispositivo_todos_b">Marcar todos B</button>
             <table class="check-table">
                 <thead>
                     <tr><th>Parte</th><th>B</th><th>M</th></tr>
@@ -208,6 +209,7 @@ if ($generatedFileLabel === '' && $generatedFileParam !== '') {
 
         <h3>Checklist Impresora (B/M)</h3>
         <div class="table-wrap">
+            <button type="button" class="secondary-btn" id="check_impresora_todos_b">Marcar todos B</button>
             <table class="check-table">
                 <thead>
                     <tr><th>Parte</th><th>B</th><th>M</th></tr>
@@ -428,6 +430,11 @@ if ($generatedFileLabel === '' && $generatedFileParam !== '') {
 
     let activeSignatureId = '';
     let drawing = false;
+    let lastDrawPoint = null;
+    let lastDrawTime = 0;
+    const strokeMin = 2.6;
+    const strokeMax = 6.4;
+    const strokeSpeedThreshold = 1.2;
 
     function posInCanvas(e, canvas) {
         const rect = canvas.getBoundingClientRect();
@@ -529,24 +536,45 @@ if ($generatedFileLabel === '' && $generatedFileParam !== '') {
         if (!modalCanvas || !modalCtx) return;
         drawing = true;
         const p = posInCanvas(e, modalCanvas);
+        lastDrawPoint = p;
+        lastDrawTime = Date.now();
         modalCtx.beginPath();
         modalCtx.moveTo(p.x, p.y);
         e.preventDefault();
     }
 
+    function resolveStrokeWidth(p) {
+        if (!lastDrawPoint || !lastDrawTime) return strokeMax;
+        const now = Date.now();
+        const dt = Math.max(1, now - lastDrawTime);
+        const dx = p.x - lastDrawPoint.x;
+        const dy = p.y - lastDrawPoint.y;
+        const distance = Math.sqrt((dx * dx) + (dy * dy));
+        const speed = distance / dt;
+        const ratio = Math.min(1, speed / strokeSpeedThreshold);
+        return strokeMax - ((strokeMax - strokeMin) * ratio);
+    }
+
     function moveDraw(e) {
         if (!drawing || !modalCanvas || !modalCtx) return;
         const p = posInCanvas(e, modalCanvas);
-        modalCtx.lineWidth = 2.4;
+        modalCtx.lineWidth = resolveStrokeWidth(p);
         modalCtx.lineCap = 'round';
+        modalCtx.lineJoin = 'round';
         modalCtx.strokeStyle = '#1c2430';
         modalCtx.lineTo(p.x, p.y);
         modalCtx.stroke();
+        modalCtx.beginPath();
+        modalCtx.moveTo(p.x, p.y);
+        lastDrawPoint = p;
+        lastDrawTime = Date.now();
         e.preventDefault();
     }
 
     function stopDraw() {
         drawing = false;
+        lastDrawPoint = null;
+        lastDrawTime = 0;
     }
 
     function syncLocalDateTime() {
@@ -1249,6 +1277,24 @@ if ($generatedFileLabel === '' && $generatedFileParam !== '') {
     });
 
     enableChecklistCellClick();
+
+    const todosBAgrp = document.getElementById('check_dispositivo_todos_b');
+    const todosBImp = document.getElementById('check_impresora_todos_b');
+    if (todosBAgrp) {
+        todosBAgrp.addEventListener('click', function () {
+            document.querySelectorAll('input[name^="check_dispositivo["]').forEach(function (radio) {
+                if (radio.value === 'B') radio.checked = true;
+            });
+        });
+    }
+    if (todosBImp) {
+        todosBImp.addEventListener('click', function () {
+            document.querySelectorAll('input[name^="check_impresora["]').forEach(function (radio) {
+                if (radio.value === 'B') radio.checked = true;
+            });
+        });
+    }
+
     syncLocalDateTime();
 
     if (codigoEdaInput) {

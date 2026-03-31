@@ -5,7 +5,9 @@ $firmasCapacitacion = [
 ];
 
 $capacitacionManual = [
+    'agente' => '',
     'cedula' => '',
+    'placa' => '',
     'fecha' => date('Y-m-d'),
 ];
 
@@ -50,15 +52,19 @@ if ($generatedFileLabel === '' && $generatedFileParam !== '') {
         </div>
 
         <div class="form-grid cols-2">
+            <label>Agente
+                <input type="text" name="capacitacion_manual[agente]" value="<?= htmlspecialchars($capacitacionManual['agente'], ENT_QUOTES, 'UTF-8') ?>" required>
+            </label>
             <label>Cedula
                 <input type="text" name="capacitacion_manual[cedula]" value="<?= htmlspecialchars($capacitacionManual['cedula'], ENT_QUOTES, 'UTF-8') ?>" required>
             </label>
+            <label>Placa
+                <input type="text" name="capacitacion_manual[placa]" value="<?= htmlspecialchars($capacitacionManual['placa'], ENT_QUOTES, 'UTF-8') ?>" required>
+            </label>
             <label>Fecha
-                <input type="text" class="capacitacion-manual-date" id="capacitacion_manual_fecha" name="capacitacion_manual[fecha]" value="<?= htmlspecialchars($capacitacionManual['fecha'], ENT_QUOTES, 'UTF-8') ?>" readonly>
+                <input type="date" class="capacitacion-manual-date" id="capacitacion_manual_fecha" name="capacitacion_manual[fecha]" value="<?= htmlspecialchars($capacitacionManual['fecha'], ENT_QUOTES, 'UTF-8') ?>" required>
             </label>
         </div>
-
-        <p class="capacitacion-help">La fecha se toma automaticamente y se aplican las mismas coordenadas configuradas para GCA y PST.</p>
 
         <h3>Firmas</h3>
         <div class="signature-grid">
@@ -114,6 +120,11 @@ if ($generatedFileLabel === '' && $generatedFileParam !== '') {
     const signatureState = {};
     let activeSignatureId = '';
     let drawing = false;
+    let lastDrawPoint = null;
+    let lastDrawTime = 0;
+    const strokeMin = 2.6;
+    const strokeMax = 6.4;
+    const strokeSpeedThreshold = 1.2;
 
     Object.keys(signatureTargets).forEach(function (signatureId) {
         signatureState[signatureId] = signaturesLocked;
@@ -134,7 +145,7 @@ if ($generatedFileLabel === '' && $generatedFileParam !== '') {
         };
         const fecha = now.getFullYear() + '-' + pad(now.getMonth() + 1) + '-' + pad(now.getDate());
         const fechaInput = document.getElementById('capacitacion_manual_fecha');
-        if (fechaInput) {
+        if (fechaInput && String(fechaInput.value || '').trim() === '') {
             fechaInput.value = fecha;
         }
     }
@@ -236,24 +247,45 @@ if ($generatedFileLabel === '' && $generatedFileParam !== '') {
         if (!modalCanvas || !modalCtx) return;
         drawing = true;
         const point = posInCanvas(event, modalCanvas);
+        lastDrawPoint = point;
+        lastDrawTime = Date.now();
         modalCtx.beginPath();
         modalCtx.moveTo(point.x, point.y);
         event.preventDefault();
     }
 
+    function resolveStrokeWidth(point) {
+        if (!lastDrawPoint || !lastDrawTime) return strokeMax;
+        const now = Date.now();
+        const dt = Math.max(1, now - lastDrawTime);
+        const dx = point.x - lastDrawPoint.x;
+        const dy = point.y - lastDrawPoint.y;
+        const distance = Math.sqrt((dx * dx) + (dy * dy));
+        const speed = distance / dt;
+        const ratio = Math.min(1, speed / strokeSpeedThreshold);
+        return strokeMax - ((strokeMax - strokeMin) * ratio);
+    }
+
     function moveDraw(event) {
         if (!drawing || !modalCanvas || !modalCtx) return;
         const point = posInCanvas(event, modalCanvas);
-        modalCtx.lineWidth = 2.4;
+        modalCtx.lineWidth = resolveStrokeWidth(point);
         modalCtx.lineCap = 'round';
+        modalCtx.lineJoin = 'round';
         modalCtx.strokeStyle = '#1c2430';
         modalCtx.lineTo(point.x, point.y);
         modalCtx.stroke();
+        modalCtx.beginPath();
+        modalCtx.moveTo(point.x, point.y);
+        lastDrawPoint = point;
+        lastDrawTime = Date.now();
         event.preventDefault();
     }
 
     function stopDraw() {
         drawing = false;
+        lastDrawPoint = null;
+        lastDrawTime = 0;
     }
 
     Object.keys(signatureTargets).forEach(function (signatureId) {

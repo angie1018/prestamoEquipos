@@ -1,4 +1,4 @@
-﻿<?php
+<?php
 // Variables base para devolucion (sin procesamiento por ahora)
 $devolucionMovil = [
     'estado_devolucion' => '',
@@ -254,6 +254,11 @@ $signaturesLocked = isset($_GET['ok']) && ((string)$_GET['ok'] === '1');
 
     let activeSignatureId = '';
     let drawing = false;
+    let lastDrawPoint = null;
+    let lastDrawTime = 0;
+    const strokeMin = 2.6;
+    const strokeMax = 6.4;
+    const strokeSpeedThreshold = 1.2;
 
     function posInCanvas(e, canvas) {
         const rect = canvas.getBoundingClientRect();
@@ -355,24 +360,45 @@ $signaturesLocked = isset($_GET['ok']) && ((string)$_GET['ok'] === '1');
         if (!modalCanvas || !modalCtx) return;
         drawing = true;
         const p = posInCanvas(e, modalCanvas);
+        lastDrawPoint = p;
+        lastDrawTime = Date.now();
         modalCtx.beginPath();
         modalCtx.moveTo(p.x, p.y);
         e.preventDefault();
     }
 
+    function resolveStrokeWidth(p) {
+        if (!lastDrawPoint || !lastDrawTime) return strokeMax;
+        const now = Date.now();
+        const dt = Math.max(1, now - lastDrawTime);
+        const dx = p.x - lastDrawPoint.x;
+        const dy = p.y - lastDrawPoint.y;
+        const distance = Math.sqrt((dx * dx) + (dy * dy));
+        const speed = distance / dt;
+        const ratio = Math.min(1, speed / strokeSpeedThreshold);
+        return strokeMax - ((strokeMax - strokeMin) * ratio);
+    }
+
     function moveDraw(e) {
         if (!drawing || !modalCanvas || !modalCtx) return;
         const p = posInCanvas(e, modalCanvas);
-        modalCtx.lineWidth = 2.4;
+        modalCtx.lineWidth = resolveStrokeWidth(p);
         modalCtx.lineCap = 'round';
+        modalCtx.lineJoin = 'round';
         modalCtx.strokeStyle = '#1c2430';
         modalCtx.lineTo(p.x, p.y);
         modalCtx.stroke();
+        modalCtx.beginPath();
+        modalCtx.moveTo(p.x, p.y);
+        lastDrawPoint = p;
+        lastDrawTime = Date.now();
         e.preventDefault();
     }
 
     function stopDraw() {
         drawing = false;
+        lastDrawPoint = null;
+        lastDrawTime = 0;
     }
 
     function syncLocalDateTime() {
@@ -526,4 +552,3 @@ $signaturesLocked = isset($_GET['ok']) && ((string)$_GET['ok'] === '1');
     }
 })();
 </script>
-

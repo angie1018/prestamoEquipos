@@ -51,7 +51,7 @@ $signaturesLocked = isset($_GET['ok']) && ((string)$_GET['ok'] === '1');
         <input type="hidden" name="view" value="copias">
         <div class="search-fields">
             <label class="search-field search-field-year">
-                <span class="search-label">Año</span>
+                <span class="search-label">AÃ±o</span>
                 <select name="year">
                     <option value="todos" <?= (($actaSearchYear ?? '') === '' || ($actaSearchYear ?? '') === 'todos') ? 'selected' : '' ?>>Todos</option>
                     <?php foreach (($actaYears ?? []) as $year): ?>
@@ -102,7 +102,7 @@ $signaturesLocked = isset($_GET['ok']) && ((string)$_GET['ok'] === '1');
                 <?php foreach (($actaYears ?? []) as $year): ?>
                     <?php $actasDelAno = (array)($groupedActaResults[$year] ?? []); ?>
                     <?php if (count($actasDelAno) === 0) continue; ?>
-                    <optgroup label="Año <?= htmlspecialchars((string)$year, ENT_QUOTES, 'UTF-8') ?>">
+                    <optgroup label="AÃ±o <?= htmlspecialchars((string)$year, ENT_QUOTES, 'UTF-8') ?>">
                         <?php foreach ($actasDelAno as $acta): ?>
                             <option value="<?= htmlspecialchars((string)($acta['id'] ?? ''), ENT_QUOTES, 'UTF-8') ?>">
                                 <?= htmlspecialchars((string)($acta['codigo_eda'] ?? ''), ENT_QUOTES, 'UTF-8') ?>
@@ -242,6 +242,11 @@ $signaturesLocked = isset($_GET['ok']) && ((string)$_GET['ok'] === '1');
 
     let activeSignatureId = '';
     let drawing = false;
+    let lastDrawPoint = null;
+    let lastDrawTime = 0;
+    const strokeMin = 2.6;
+    const strokeMax = 6.4;
+    const strokeSpeedThreshold = 1.2;
 
     function posInCanvas(e, canvas) {
         const rect = canvas.getBoundingClientRect();
@@ -307,7 +312,21 @@ $signaturesLocked = isset($_GET['ok']) && ((string)$_GET['ok'] === '1');
         modal.style.display = 'none';
         activeSignatureId = '';
         drawing = false;
+        lastDrawPoint = null;
+        lastDrawTime = 0;
         document.body.classList.remove('modal-open');
+    }
+
+    function resolveStrokeWidth(p) {
+        if (!lastDrawPoint || !lastDrawTime) return strokeMax;
+        const now = Date.now();
+        const dt = Math.max(1, now - lastDrawTime);
+        const dx = p.x - lastDrawPoint.x;
+        const dy = p.y - lastDrawPoint.y;
+        const distance = Math.sqrt((dx * dx) + (dy * dy));
+        const speed = distance / dt;
+        const ratio = Math.min(1, speed / strokeSpeedThreshold);
+        return strokeMax - ((strokeMax - strokeMin) * ratio);
     }
 
     if (modalCanvas && modalCtx) {
@@ -315,32 +334,42 @@ $signaturesLocked = isset($_GET['ok']) && ((string)$_GET['ok'] === '1');
             if (!modalCtx) return;
             drawing = true;
             const p = posInCanvas(e, modalCanvas);
+            lastDrawPoint = p;
+            lastDrawTime = Date.now();
             modalCtx.beginPath(); modalCtx.moveTo(p.x, p.y);
             e.preventDefault();
         });
         modalCanvas.addEventListener('mousemove', function (e) {
             if (!drawing || !modalCtx) return;
             const p = posInCanvas(e, modalCanvas);
-            modalCtx.lineWidth = 2.4; modalCtx.lineCap = 'round'; modalCtx.strokeStyle = '#1c2430';
+            modalCtx.lineWidth = resolveStrokeWidth(p); modalCtx.lineCap = 'round'; modalCtx.lineJoin = 'round'; modalCtx.strokeStyle = '#1c2430';
             modalCtx.lineTo(p.x, p.y); modalCtx.stroke();
+            modalCtx.beginPath(); modalCtx.moveTo(p.x, p.y);
+            lastDrawPoint = p;
+            lastDrawTime = Date.now();
             e.preventDefault();
         });
-        window.addEventListener('mouseup', function () { drawing = false; });
+        window.addEventListener('mouseup', function () { drawing = false; lastDrawPoint = null; lastDrawTime = 0; });
         modalCanvas.addEventListener('touchstart', function (e) {
             if (!modalCtx) return;
             drawing = true;
             const p = posInCanvas(e, modalCanvas);
+            lastDrawPoint = p;
+            lastDrawTime = Date.now();
             modalCtx.beginPath(); modalCtx.moveTo(p.x, p.y);
             e.preventDefault();
         }, { passive: false });
         modalCanvas.addEventListener('touchmove', function (e) {
             if (!drawing || !modalCtx) return;
             const p = posInCanvas(e, modalCanvas);
-            modalCtx.lineWidth = 2.4; modalCtx.lineCap = 'round'; modalCtx.strokeStyle = '#1c2430';
+            modalCtx.lineWidth = resolveStrokeWidth(p); modalCtx.lineCap = 'round'; modalCtx.lineJoin = 'round'; modalCtx.strokeStyle = '#1c2430';
             modalCtx.lineTo(p.x, p.y); modalCtx.stroke();
+            modalCtx.beginPath(); modalCtx.moveTo(p.x, p.y);
+            lastDrawPoint = p;
+            lastDrawTime = Date.now();
             e.preventDefault();
         }, { passive: false });
-        modalCanvas.addEventListener('touchend', function () { drawing = false; });
+        modalCanvas.addEventListener('touchend', function () { drawing = false; lastDrawPoint = null; lastDrawTime = 0; });
     }
 
     if (modalCloseBtn)   modalCloseBtn.addEventListener('click', closeModal);

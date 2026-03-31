@@ -26,7 +26,7 @@ class InventarioLookupService
 
         $source = $this->resolveSourceByCodigo($codigoEda);
         if ($source === null) {
-            throw new RuntimeException('El codigo EDA debe terminar en -A (Sesdii) o -Z (Zebra).');
+            throw new RuntimeException('Codigo debe terminar en -A o -Z');
         }
         $codigoNormalizado = $this->normalizeCodigoForLookup($codigoEda, $source);
 
@@ -65,6 +65,8 @@ class InventarioLookupService
                 'modelo_equipo' => trim((string)($row['modelo'] ?? '')),
                 'estado_eda' => $estado,
                 'fecha_asignacion' => trim((string)($row['fecha_asignacion'] ?? '')),
+                'fecha_capacitacion_eda' => trim((string)($row['fecha_capacitacion_eda'] ?? '')),
+                'fecha_capacitacion_impresora' => trim((string)($row['fecha_capacitacion_impresora'] ?? '')),
                 'placa_agente' => trim((string)($row['placa_agente'] ?? '')),
                 'agente_nombre' => trim((string)($row['agente_nombre'] ?? '')),
                 'nombres_agente' => '',
@@ -276,6 +278,331 @@ class InventarioLookupService
         }
     }
 
+    public function listarImpresorasZebraNovedad(int $limit = 200): array
+    {
+        $safeLimit = max(1, min(500, $limit));
+        $config = $this->loadConfig();
+        $conn = $this->openConnection($config);
+
+        try {
+            $sql = "
+                SELECT
+                    n.id,
+                    n.cod_imp,
+                    n.modelo_imp,
+                    n.serial_imp,
+                    n.observaciones,
+                    n.estado_imp,
+                    COALESCE(e.estado_nombre, '') AS estado_impresora
+                FROM imp_zebra_disp_nov n
+                LEFT JOIN estado e ON n.estado_imp = e.id
+                WHERE LOWER(TRIM(COALESCE(e.estado_nombre, ''))) = 'disponible'
+                ORDER BY n.id DESC
+                LIMIT ?
+            ";
+
+            $stmt = $conn->prepare($sql);
+            if ($stmt === false) {
+                throw new RuntimeException('No fue posible preparar el listado de impresoras en novedades.');
+            }
+
+            try {
+                $stmt->bind_param('i', $safeLimit);
+                if (!$stmt->execute()) {
+                    throw new RuntimeException('Fallo al ejecutar el listado de impresoras en novedades.');
+                }
+
+                $result = $stmt->get_result();
+                if ($result === false) {
+                    throw new RuntimeException('No fue posible obtener el listado de impresoras en novedades.');
+                }
+
+                $items = [];
+                while ($row = $result->fetch_assoc()) {
+                    if (!is_array($row)) {
+                        continue;
+                    }
+
+                    $codigo = trim((string)($row['cod_imp'] ?? ''));
+                    if ($codigo === '') {
+                        continue;
+                    }
+
+                    $items[] = [
+                        'id' => (int)($row['id'] ?? 0),
+                        'codigo_impresora' => $codigo,
+                        'modelo' => trim((string)($row['modelo_imp'] ?? '')),
+                        'numero_serie' => trim((string)($row['serial_imp'] ?? '')),
+                        'estado_impresora' => trim((string)($row['estado_impresora'] ?? '')),
+                        'estado_impresora_id' => (int)($row['estado_imp'] ?? 0),
+                        'observaciones' => trim((string)($row['observaciones'] ?? '')),
+                        'fuente' => 'zebra',
+                    ];
+                }
+
+                return $items;
+            } finally {
+                $stmt->close();
+            }
+        } finally {
+            $conn->close();
+        }
+    }
+
+    public function buscarImpresoraZebraNovedadPorCodigo(string $codigoImpresora): ?array
+    {
+        $codigoImpresora = trim($codigoImpresora);
+        if ($codigoImpresora === '') {
+            throw new RuntimeException('El codigo de impresora en novedades es obligatorio.');
+        }
+
+        if (preg_match('/^\d+$/', $codigoImpresora) !== 1) {
+            throw new RuntimeException('El codigo de impresora en novedades debe ser numerico.');
+        }
+
+        $config = $this->loadConfig();
+        $conn = $this->openConnection($config);
+
+        try {
+            $sql = "
+                SELECT
+                    n.id,
+                    n.cod_imp,
+                    n.modelo_imp,
+                    n.serial_imp,
+                    n.observaciones,
+                    n.estado_imp,
+                    COALESCE(e.estado_nombre, '') AS estado_impresora
+                FROM imp_zebra_disp_nov n
+                LEFT JOIN estado e ON n.estado_imp = e.id
+                WHERE CAST(n.cod_imp AS CHAR) = ?
+                ORDER BY n.id DESC
+                LIMIT 1
+            ";
+
+            $stmt = $conn->prepare($sql);
+            if ($stmt === false) {
+                throw new RuntimeException('No fue posible preparar la consulta de impresora en novedades.');
+            }
+
+            try {
+                $stmt->bind_param('s', $codigoImpresora);
+                if (!$stmt->execute()) {
+                    throw new RuntimeException('Fallo al ejecutar la consulta de impresora en novedades.');
+                }
+
+                $result = $stmt->get_result();
+                if ($result === false) {
+                    throw new RuntimeException('No fue posible obtener la impresora de novedades.');
+                }
+
+                $row = $result->fetch_assoc();
+                if (!is_array($row)) {
+                    return null;
+                }
+
+                return [
+                    'id' => (int)($row['id'] ?? 0),
+                    'codigo_impresora' => trim((string)($row['cod_imp'] ?? '')),
+                    'modelo' => trim((string)($row['modelo_imp'] ?? '')),
+                    'numero_serie' => trim((string)($row['serial_imp'] ?? '')),
+                    'estado_impresora' => trim((string)($row['estado_impresora'] ?? '')),
+                    'estado_impresora_id' => (int)($row['estado_imp'] ?? 0),
+                    'observaciones' => trim((string)($row['observaciones'] ?? '')),
+                    'fuente' => 'zebra',
+                ];
+            } finally {
+                $stmt->close();
+            }
+        } finally {
+            $conn->close();
+        }
+    }
+
+    public function aplicarCambioImpresoraPstZebra(
+        string $codigoEda,
+        string $codigoImpresoraNueva,
+        string $modeloImpresoraNueva,
+        string $serialImpresoraNueva
+    ): void {
+        $codigoEda = trim($codigoEda);
+        if ($codigoEda === '') {
+            throw new RuntimeException('El codigo EDA es obligatorio para actualizar inventario.');
+        }
+
+        $source = $this->resolveSourceByCodigo($codigoEda);
+        if ($source !== 'zebra') {
+            throw new RuntimeException('El cambio PST de impresora solo aplica para inventario Zebra.');
+        }
+
+        $codigoEdaNormalizado = $this->normalizeCodigoForLookup($codigoEda, 'zebra');
+        $codigoImpresoraNueva = trim($codigoImpresoraNueva);
+        $modeloImpresoraNueva = trim($modeloImpresoraNueva);
+        $serialImpresoraNueva = trim($serialImpresoraNueva);
+        if ($codigoImpresoraNueva === '' || $modeloImpresoraNueva === '' || $serialImpresoraNueva === '') {
+            throw new RuntimeException('La impresora nueva debe incluir codigo, modelo y serial para actualizar inventario.');
+        }
+
+        $config = $this->loadConfig();
+        $conn = $this->openConnection($config);
+
+        try {
+            $conn->begin_transaction();
+
+            $estadoProduccionId = $this->resolveEstadoIdByName($conn, ['Producción', 'Produccion']);
+            if ($estadoProduccionId === null) {
+                throw new RuntimeException('No se encontro el estado Produccion en inventario para actualizar la impresora.');
+            }
+
+            $sqlDispositivo = "
+                UPDATE dispositivos_zebra
+                SET codigo_impresora = ?,
+                    modelo_impresora = ?,
+                    serial_impresora = ?,
+                    estado_impresora_id = ?
+                WHERE REPLACE(UPPER(TRIM(cod_eda)), ' ', '') = ?
+                ORDER BY id DESC
+                LIMIT 1
+            ";
+
+            $stmtDispositivo = $conn->prepare($sqlDispositivo);
+            if ($stmtDispositivo === false) {
+                throw new RuntimeException('No fue posible preparar la actualizacion de dispositivo Zebra.');
+            }
+
+            try {
+                $stmtDispositivo->bind_param(
+                    'sssis',
+                    $codigoImpresoraNueva,
+                    $modeloImpresoraNueva,
+                    $serialImpresoraNueva,
+                    $estadoProduccionId,
+                    $codigoEdaNormalizado
+                );
+                if (!$stmtDispositivo->execute()) {
+                    throw new RuntimeException('Fallo al actualizar impresora en dispositivos_zebra.');
+                }
+                if ($stmtDispositivo->affected_rows < 1) {
+                    throw new RuntimeException('No se actualizo ningun registro Zebra para el codigo EDA indicado.');
+                }
+            } finally {
+                $stmtDispositivo->close();
+            }
+
+            $sqlNovedad = "
+                UPDATE imp_zebra_disp_nov
+                SET estado_imp = ?
+                WHERE CAST(cod_imp AS CHAR) = ?
+                ORDER BY id DESC
+                LIMIT 1
+            ";
+            $stmtNovedad = $conn->prepare($sqlNovedad);
+            if ($stmtNovedad === false) {
+                throw new RuntimeException('No fue posible preparar la actualizacion de estado en novedades de impresora.');
+            }
+
+            try {
+                $stmtNovedad->bind_param('is', $estadoProduccionId, $codigoImpresoraNueva);
+                if (!$stmtNovedad->execute()) {
+                    throw new RuntimeException('Fallo al actualizar el estado de la impresora en imp_zebra_disp_nov.');
+                }
+                if ($stmtNovedad->affected_rows < 1) {
+                    throw new RuntimeException('No se encontro la impresora en novedades para marcarla como asignada.');
+                }
+            } finally {
+                $stmtNovedad->close();
+            }
+
+            $conn->commit();
+        } catch (Throwable $e) {
+            try {
+                $conn->rollback();
+            } catch (Throwable $ignored) {
+                // noop
+            }
+            throw $e;
+        } finally {
+            $conn->close();
+        }
+    }
+
+    public function actualizarFechaCapacitacionPorCodigo(string $codigoEda, string $fecha): bool
+    {
+        $codigoEda = trim($codigoEda);
+        if ($codigoEda === '') {
+            throw new RuntimeException('El codigo EDA es obligatorio para actualizar fecha de capacitacion.');
+        }
+
+        $fecha = trim($fecha);
+        if ($fecha === '' || preg_match('/^\d{4}-\d{2}-\d{2}$/', $fecha) !== 1 || strtotime($fecha) === false) {
+            throw new RuntimeException('La fecha de capacitacion debe estar en formato YYYY-MM-DD.');
+        }
+
+        $source = $this->resolveSourceByCodigo($codigoEda);
+        if ($source === null) {
+            throw new RuntimeException('Código debe terminar en -A o -Z');
+        }
+
+        $codigoNormalizado = $this->normalizeCodigoForLookup($codigoEda, $source);
+        $table = $source === 'zebra' ? 'dispositivos_zebra' : 'dispositivos_sesdii';
+
+        $config = $this->loadConfig();
+        $conn = $this->openConnection($config);
+
+        try {
+            $targetColumns = [];
+            $fechaCapEdaColumn = $this->firstExistingColumn($conn, $table, ['fecha_capacitacion_eda', 'fecha_capacitacion']);
+            if ($fechaCapEdaColumn !== null && $fechaCapEdaColumn !== '') {
+                $targetColumns[] = $fechaCapEdaColumn;
+            }
+
+            $fechaCapImpColumn = $this->firstExistingColumn($conn, $table, ['fecha_capacitacion_impresora', 'fecha_capacitacion']);
+            if ($fechaCapImpColumn !== null && $fechaCapImpColumn !== '') {
+                $targetColumns[] = $fechaCapImpColumn;
+            }
+
+            $targetColumns = array_values(array_unique($targetColumns));
+            if (count($targetColumns) === 0) {
+                return false;
+            }
+
+            $setParts = [];
+            foreach ($targetColumns as $column) {
+                $setParts[] = $column . ' = ?';
+            }
+
+            $sql = "
+                UPDATE $table
+                SET " . implode(', ', $setParts) . "
+                WHERE REPLACE(UPPER(TRIM(cod_eda)), ' ', '') = ?
+                ORDER BY id DESC
+                LIMIT 1
+            ";
+
+            $stmt = $conn->prepare($sql);
+            if ($stmt === false) {
+                throw new RuntimeException('No fue posible preparar la actualizacion de fecha de capacitacion.');
+            }
+
+            if (count($targetColumns) === 1) {
+                $stmt->bind_param('ss', $fecha, $codigoNormalizado);
+            } elseif (count($targetColumns) === 2) {
+                $stmt->bind_param('sss', $fecha, $fecha, $codigoNormalizado);
+            } else {
+                throw new RuntimeException('No fue posible resolver columnas de fecha de capacitacion para actualizar.');
+            }
+
+            if (!$stmt->execute()) {
+                throw new RuntimeException('Fallo al actualizar la fecha de capacitacion en inventario.');
+            }
+
+            $stmt->close();
+            return true;
+        } finally {
+            $conn->close();
+        }
+    }
+
     private function resolveSourceByCodigo(string $codigoEda): ?string
     {
         $normalized = function_exists('mb_strtoupper') ? mb_strtoupper(trim($codigoEda)) : strtoupper(trim($codigoEda));
@@ -297,10 +624,10 @@ class InventarioLookupService
 
         if ($source === 'sesdii') {
             if (str_ends_with($compact, '-A')) {
-                return $compact;
+                return $this->padNumericEdaCode($compact);
             }
             if (str_ends_with($compact, 'A')) {
-                return substr($compact, 0, -1) . '-A';
+                return $this->padNumericEdaCode(substr($compact, 0, -1) . '-A');
             }
         }
 
@@ -575,6 +902,16 @@ class InventarioLookupService
             'fecha_asignacion',
             $alias
         );
+        $fechaCapEdaExpr = $this->optionalDateSelectExpr(
+            $this->firstExistingColumn($conn, $table, ['fecha_capacitacion_eda', 'fecha_capacitacion']),
+            'fecha_capacitacion_eda',
+            $alias
+        );
+        $fechaCapImpExpr = $this->optionalDateSelectExpr(
+            $this->firstExistingColumn($conn, $table, ['fecha_capacitacion_impresora', 'fecha_capacitacion']),
+            'fecha_capacitacion_impresora',
+            $alias
+        );
         $placaExpr = $this->optionalTextSelectExpr(
             $this->firstExistingColumn($conn, $table, ['placa_nueva', 'placa_vieja', 'placa']),
             'placa_agente',
@@ -607,6 +944,8 @@ class InventarioLookupService
                     ) AS numero_simcard,
                     z.modelo,
                     $fechaAsignExpr,
+                    $fechaCapEdaExpr,
+                    $fechaCapImpExpr,
                     $placaExpr,
                     $nombreExpr,
                     $cedulaExpr,
@@ -635,6 +974,8 @@ class InventarioLookupService
                 ) AS numero_simcard,
                 s.modelo,
                 $fechaAsignExpr,
+                $fechaCapEdaExpr,
+                $fechaCapImpExpr,
                 $placaExpr,
                 $nombreExpr,
                 $cedulaExpr,
@@ -651,6 +992,46 @@ class InventarioLookupService
             ORDER BY s.id DESC
             LIMIT 1
         ";
+    }
+
+    private function resolveEstadoIdByName(mysqli $conn, array $candidates): ?int
+    {
+        foreach ($candidates as $candidate) {
+            $name = trim((string)$candidate);
+            if ($name === '') {
+                continue;
+            }
+
+            $sql = "
+                SELECT id
+                FROM estado
+                WHERE LOWER(TRIM(COALESCE(estado_nombre, ''))) = LOWER(TRIM(?))
+                LIMIT 1
+            ";
+            $stmt = $conn->prepare($sql);
+            if ($stmt === false) {
+                continue;
+            }
+
+            try {
+                $stmt->bind_param('s', $name);
+                if (!$stmt->execute()) {
+                    continue;
+                }
+                $result = $stmt->get_result();
+                if ($result === false) {
+                    continue;
+                }
+                $row = $result->fetch_assoc();
+                if (is_array($row) && isset($row['id'])) {
+                    return (int)$row['id'];
+                }
+            } finally {
+                $stmt->close();
+            }
+        }
+
+        return null;
     }
 
     private function isEstadoDisponible(string $estado): bool
